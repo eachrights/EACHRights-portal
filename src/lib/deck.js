@@ -1,12 +1,15 @@
 import { BANDS, bandColor, summarise } from "./dashboardData";
 import { BUDGET_SECTIONS } from "./donorImport";
 import { ORG_NAME } from "../config";
+import { gridTable, groupKeys, isCross } from "./disaggregation";
+
+const MAX_GROUP_SLIDES = 4; // per project: the first indicators that have approved breakdowns
 
 const money = (n, cur = "") => (cur ? cur + " " : "") + Number(n || 0).toLocaleString("en-GB", { maximumFractionDigits: 0 });
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
 // One slide model feeds both the in-app slideshow and the PowerPoint file, so they always match.
-// Slide types: title | summary | bars | columns | closing
+// Slide types: title | summary | bars | columns | breakdown | grid | closing
 export function buildDeck(data, projects, scopeLabel) {
   const all = summarise(projects);
   const slides = [{ type: "title", title: scopeLabel === "All projects" ? "Programme results" : scopeLabel, subtitle: `${ORG_NAME} · ${fmtDate(data.generated)}` }];
@@ -26,6 +29,23 @@ export function buildDeck(data, projects, scopeLabel) {
   projects.forEach((p) => {
     const rows = p.indicators.filter((x) => x.target).slice(0, 8).map((x) => ({ label: x.code ? x.code : x.name, value: x.pct == null ? null : Math.min(100, x.pct), color: bandColor(x.band) }));
     if (rows.length) slides.push({ type: "bars", title: `${p.code}: indicator progress`, subtitle: p.name, rows, note: p.indicators.length > rows.length ? `Showing ${rows.length} of ${p.indicators.length} indicators.` : "Approved values against targets." });
+  });
+
+  // Results by group (sex, age group, location...) for indicators that have approved breakdowns, plus the sex-by-age style grids.
+  projects.forEach((p) => {
+    p.indicators.filter((x) => x.disagg?.supported && Object.keys(x.disagg.dims).length > 0).slice(0, MAX_GROUP_SLIDES).forEach((x) => {
+      const cfg = x.disagg_config, dims = x.disagg.dims, name = x.code || x.name;
+      const note = `Approved values only. ${x.disagg.counted} of ${x.disagg.total} approved value${x.disagg.total === 1 ? "" : "s"} include a breakdown, so the groups can add up to less than the indicator total.`;
+      const panels = cfg.filter((d) => !isCross(d) && dims[d.key]).slice(0, 3).map((d) => {
+        const keys = groupKeys(d, dims[d.key]);
+        return { label: d.label, labels: keys, values: keys.map((k) => dims[d.key][k]) };
+      });
+      if (panels.length) slides.push({ type: "breakdown", title: `${p.code}: ${name} by group`, subtitle: x.code ? x.name : "", panels, note });
+      cfg.filter((d) => isCross(d) && dims[d.key]).slice(0, 1).forEach((d) => {
+        const t = gridTable(cfg, d, dims[d.key]);
+        if (t) slides.push({ type: "grid", title: `${p.code}: ${name}, ${d.label.toLowerCase()}`, subtitle: x.code ? x.name : "", head: [t.corner, ...t.cols, "All"], rows: [...t.rows.map((r) => [r.label, ...r.cells, r.total]), ["All", ...t.colTotals, t.total]], note });
+      });
+    });
   });
 
   if (data.canSeeCosts) {

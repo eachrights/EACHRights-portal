@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { removeRow } from "../lib/crud";
 
-import { ROLES, ROLE_LABELS, BASE_FUNCTIONS, FUNCTION_RULES, functionsFor, can } from "../roles";
+import { ROLES, ROLE_LABELS, BASE_FUNCTIONS, FUNCTION_RULES, functionsFor, can, rolesOf, hasAnyRole, labelsFor } from "../roles";
 
 // Readable random password (no look-alike characters), e.g. "Kf7mQ2xRp9Wd"
 function generatePassword(len = 12) {
@@ -12,9 +12,30 @@ function generatePassword(len = 12) {
 }
 
 function FunctionTags({ role }) {
-  const fns = functionsFor(role);
+  const fns = functionsFor(role);   // a role name or a list of roles
   if (!fns.length) return <small>Standard staff access only</small>;
   return <div className="fn-tags">{fns.map((f) => <span key={f} className="tag">{f.split(":")[0]}</span>)}</div>;
+}
+
+// Tick every role the person holds. Their permissions are the combination of all ticked roles; the first one ticked is their main role.
+function RolePicker({ value, onChange, options, disabled }) {
+  const toggle = (r, on) => onChange(on ? [...value, r] : value.filter((x) => x !== r));
+  return (
+    <fieldset className="role-picker" disabled={disabled}>
+      <div className="role-picker-grid">
+        {options.map((r) => {
+          const n = functionsFor([r]).length;
+          return (
+            <label key={r} className={"check role-option" + (value.includes(r) ? " picked" : "")} title={functionsFor([r]).join("\n") || "Standard staff access only"}>
+              <input type="checkbox" checked={value.includes(r)} onChange={(e) => toggle(r, e.target.checked)} />
+              <span><strong>{ROLE_LABELS[r]}</strong><small>{n ? `${n} extra permission${n === 1 ? "" : "s"}` : "Standard staff access"}</small></span>
+            </label>
+          );
+        })}
+      </div>
+      {value.length === 0 && <small className="error">Tick at least one role.</small>}
+    </fieldset>
+  );
 }
 
 function RoleGuide() {
@@ -45,17 +66,22 @@ function initials(name, email) {
 function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, open, onToggle, managing, onManage }) {
   const [name, setName] = useState(p.full_name || "");
   const [fnsOpen, setFnsOpen] = useState(false);
-  const fnCount = functionsFor(p.role).length;
+  const held = rolesOf(p);
+  const [editingRoles, setEditingRoles] = useState(false);
+  const [draft, setDraft] = useState(held);
+  const fnCount = functionsFor(held).length;
   const dirty = name !== (p.full_name || "");
-  const inherent = can.assignRoles(p.role);   // IT and the executive director always may
+  const inherent = can.assignRoles(held);   // IT and the executive director always may
   const seesAll = inherent || p.can_assign_roles;
   async function saveName() {
     const { error } = await supabase.from("profiles").update({ full_name: name }).eq("id", p.id);
     onDone(error ? { type: "error", text: error.message } : { type: "ok", text: "Name saved" });
   }
-  async function setRole(role) {
-    const { error } = await supabase.from("profiles").update({ role }).eq("id", p.id);
-    onDone(error ? { type: "error", text: error.message } : { type: "ok", text: "Role updated to " + ROLE_LABELS[role] });
+  async function saveRoles() {
+    if (!draft.length) return;
+    const { error } = await supabase.from("profiles").update({ roles: draft }).eq("id", p.id);
+    if (!error) setEditingRoles(false);
+    onDone(error ? { type: "error", text: error.message } : { type: "ok", text: "Roles updated to " + labelsFor(draft) });
   }
   async function setGrant(on) {
     const { error } = await supabase.from("profiles").update({ can_assign_roles: on }).eq("id", p.id);
@@ -89,9 +115,10 @@ function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, ope
           </div>
         </td>
         <td>
-          <select className="role-select" value={p.role} disabled={isMe || locked} title={isMe ? "You can't change your own role" : locked ? "Only IT can change an IT admin's role" : functionsFor(p.role).join("\n")} onChange={(e) => setRole(e.target.value)}>
-            {(locked ? ROLES : assignable).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-          </select>
+          <div className="role-chips">{held.map((r, i) => <span key={r} className={"tag" + (i === 0 && held.length > 1 ? " main-role" : "")} title={i === 0 && held.length > 1 ? "Main role" : undefined}>{ROLE_LABELS[r] || r}</span>)}</div>
+          {!isMe && !locked && <button type="button" className="link-btn" onClick={() => { setDraft(held); setEditingRoles(!editingRoles); }} aria-expanded={editingRoles}>{editingRoles ? "Close" : "Change roles"}</button>}
+          {isMe && <small title="You can't change your own roles">Your own roles are fixed</small>}
+          {locked && <small>Only IT can change an IT admin's roles</small>}
         </td>
         <td>
           {fnCount === 0
@@ -120,8 +147,18 @@ function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, ope
           {!isMe && !locked && <button className="ghost" onClick={onManage}>{managing ? "Close" : "Manage"}</button>}
         </span></td>
       </tr>
+      {editingRoles && !isMe && !locked && (
+        <tr className="roles-row"><td colSpan={7}>
+          <strong>Roles for {p.full_name || "this person"}</strong>
+          <RolePicker value={draft} onChange={setDraft} options={assignable} />
+          <div className="row-actions" style={{ marginTop: ".5rem" }}>
+            <button onClick={saveRoles} disabled={!draft.length || (draft.length === held.length && draft.every((r) => held.includes(r)))}>Save roles</button>
+            <button className="ghost" onClick={() => setEditingRoles(false)}>Cancel</button>
+          </div>
+        </td></tr>
+      )}
       {fnsOpen && fnCount > 0 && (
-        <tr className="fn-row"><td colSpan={7}><FunctionTags role={p.role} /></td></tr>
+        <tr className="fn-row"><td colSpan={7}><FunctionTags role={held} /></td></tr>
       )}
       {managing && !isMe && !locked && <ManagePanel p={p} onDone={onDone} />}
       {open && !seesAll && (
@@ -235,7 +272,7 @@ export default function Admin({ me, isAdmin }) {
   const [tab, setTab] = useState("staff");
   const [people, setPeople] = useState([]);
   const [projects, setProjects] = useState([]);
-  const blankInvite = { email: "", full_name: "", role: "project_officer", project_ids: [], temp_password: "" };
+  const blankInvite = { email: "", full_name: "", roles: ["project_officer"], project_ids: [], temp_password: "" };
   const [invite, setInvite] = useState(blankInvite);
   const [showPw, setShowPw] = useState(false);
   const [members, setMembers] = useState([]);
@@ -257,12 +294,12 @@ export default function Admin({ me, isAdmin }) {
   const done = (n) => { setNote(n); load(); };
   const needle = q.trim().toLowerCase();
   const shown = needle
-    ? people.filter((p) => [p.full_name, p.email, ROLE_LABELS[p.role]].some((v) => (v || "").toLowerCase().includes(needle)))
+    ? people.filter((p) => [p.full_name, p.email, labelsFor(rolesOf(p))].some((v) => (v || "").toLowerCase().includes(needle)))
     : people;
 
   async function sendInvite() {
     setNote(null);
-    const { data, error } = await supabase.functions.invoke("invite-staff", { body: invite });
+    const { data, error } = await supabase.functions.invoke("invite-staff", { body: { ...invite, role: invite.roles[0] } });
     if (error || data?.error) {
       // The function answers with a plain message when it refuses; read it instead of guessing.
       let text = data?.error;
@@ -300,11 +337,10 @@ export default function Admin({ me, isAdmin }) {
           <div className="card grid">
             <label>Work email<input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></label>
             <label>Full name<input value={invite.full_name} onChange={(e) => setInvite({ ...invite, full_name: e.target.value })} /></label>
-            <label>Role
-              <select value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}>
-                {assignable.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-              </select>
-            </label>
+            <div className="wide">
+              <strong>Roles</strong> <small>Tick every role this person holds. They can do everything any of the ticked roles can do.</small>
+              <RolePicker value={invite.roles} onChange={(roles) => setInvite({ ...invite, roles })} options={assignable} />
+            </div>
             <label>Temporary password
               <span className="pw-row">
                 <input type={showPw ? "text" : "password"} value={invite.temp_password} autoComplete="new-password" minLength={8}
@@ -315,18 +351,18 @@ export default function Admin({ me, isAdmin }) {
               <small>At least 8 characters. They must change it when they first sign in.</small>
             </label>
             <div className="wide">
-              <small>Projects this person can see {can.assignRoles(invite.role) ? "(this role sees every project)" : ""}</small>
+              <small>Projects this person can see {can.assignRoles(invite.roles) ? "(these roles see every project)" : ""}</small>
               <div className="access-grid">
                 {projects.map((pr) => (
                   <label key={pr.id} className="check">
-                    <input type="checkbox" checked={invite.project_ids.includes(pr.id)} disabled={can.assignRoles(invite.role)}
+                    <input type="checkbox" checked={invite.project_ids.includes(pr.id)} disabled={can.assignRoles(invite.roles)}
                       onChange={(e) => setInvite({ ...invite, project_ids: e.target.checked ? [...invite.project_ids, pr.id] : invite.project_ids.filter((x) => x !== pr.id) })} /> {pr.code}: {pr.name}
                   </label>
                 ))}
               </div>
             </div>
-            <button onClick={sendInvite} disabled={!invite.email || invite.temp_password.length < 8}>Create account</button>
-            <div className="wide"><small>This role can: </small><FunctionTags role={invite.role} /></div>
+            <button onClick={sendInvite} disabled={!invite.email || invite.temp_password.length < 8 || !invite.roles.length}>Create account</button>
+            <div className="wide"><small>With these roles they can: </small><FunctionTags role={invite.roles} /></div>
           </div>
           <RoleGuide />
           <div className="card staff-card">
@@ -340,7 +376,7 @@ export default function Admin({ me, isAdmin }) {
             <div className="scroll">
           <table className="staff-table">
             <thead><tr><th>Person</th><th>Role</th><th>Access</th><th>Can assign roles</th><th>Can create projects</th><th>Projects</th><th></th></tr></thead>
-            <tbody>{shown.map((p) => <StaffRow key={p.id + p.full_name + p.role + !!p.can_assign_roles + !!p.can_create_projects + p.email + p.active} p={p} isMe={p.id === me.id} assignable={assignable} locked={!isAdmin && p.role === "it_admin"} onDone={done}
+            <tbody>{shown.map((p) => <StaffRow key={p.id + p.full_name + rolesOf(p).join("+") + !!p.can_assign_roles + !!p.can_create_projects + p.email + p.active} p={p} isMe={p.id === me.id} assignable={assignable} locked={!isAdmin && hasAnyRole(rolesOf(p), "it_admin")} onDone={done}
               projects={projects} memberOf={new Set(members.filter((m) => m.user_id === p.id).map((m) => m.project_id))} open={openId === p.id} onToggle={() => setOpenId(openId === p.id ? null : p.id)} managing={manageId === p.id} onManage={() => setManageId(manageId === p.id ? null : p.id)} />)}</tbody>
           </table>
               {shown.length === 0 && <p className="staff-empty">No one matches "{q}".</p>}

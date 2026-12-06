@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { useProject } from "../lib/projectContext.jsx";
 import { loadDashboardData, summarise, BANDS, bandColor } from "../lib/dashboardData";
 import { buildDeck } from "../lib/deck";
 import { downloadPptx } from "../lib/exportPptx";
 import { HBars, Columns, Line, Donut, Ring, Spark } from "../components/Charts";
 import Slideshow from "../components/Slideshow";
+import { GroupBars } from "../components/BreakdownSummary.jsx";
 import { BUDGET_SECTIONS } from "../lib/donorImport";
 
 const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -46,15 +48,19 @@ function Kpi({ label, value, hint, onClick, children }) {
 export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [scope, setScope] = useState("all");
+  const { projectId: globalProject, setProjectId: setGlobalProject } = useProject();
+  const scope = globalProject || "all";
+  const setScope = (v) => setGlobalProject(v === "all" ? "" : v);
   const [tab, setTab] = useState("overview");
   const [indId, setIndId] = useState("");
+  const [groupId, setGroupId] = useState("");
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("project");
   const [presenting, setPresenting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [spinning, setSpinning] = useState(false);
+  useEffect(() => { setIndId(""); setFilter("all"); }, [globalProject]);
 
   const load = () => loadDashboardData(reviewer).then(setData).catch((e) => setError(e.message || "Could not load the dashboard."));
   useEffect(() => { load(); }, [reviewer]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -69,6 +75,9 @@ export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
   const allInds = useMemo(() => projects.flatMap((p) => p.indicators.map((x) => ({ ...x, project: p }))), [projects]);
   const trendable = allInds.filter((x) => x.points.length > 0);
   const chosen = trendable.find((x) => x.id === indId) || trendable[0];
+  // indicators reported by sex, age group, location and so on, with at least one approved breakdown
+  const grouped = allInds.filter((x) => x.disagg?.supported && Object.keys(x.disagg.dims).length > 0);
+  const chosenGroup = grouped.find((x) => x.id === groupId) || grouped[0];
   const trend = useMemo(() => {
     if (!chosen) return [];
     const byPeriod = {};
@@ -128,12 +137,6 @@ export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
           <p className="hero-sub">{scopeLabel || "No projects"} · updated {data.generated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</p>
         </div>
         <div className="hero-actions">
-          <label className="inline">Show
-            <select value={scope} onChange={(e) => { setScope(e.target.value); setIndId(""); setFilter("all"); }}>
-              <option value="all">All projects</option>
-              {data.projects.map((p) => <option key={p.id} value={p.id}>{p.code}: {p.name}</option>)}
-            </select>
-          </label>
           <button className="ghost" onClick={refresh} disabled={spinning}>{spinning ? "Refreshing…" : "Refresh"}</button>
           <button className="ghost" onClick={exportCsv} disabled={allInds.length === 0}>Export CSV</button>
           <button className="ghost" onClick={() => setPresenting(true)} disabled={projects.length === 0}>Present</button>
@@ -219,6 +222,19 @@ export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
                       <p><small>{chosen.aggregation === "sum" ? "Running total of approved values." : "Approved value as reported each month."} Dashed line is the target.</small></p></>
                   : <p className="empty">No approved values yet, so there is nothing to chart.</p>}
               </div>
+
+              {grouped.length > 0 && (
+                <div className="card">
+                  <div className="dash-head tight">
+                    <h3>Results by group</h3>
+                    <select aria-label="Indicator with breakdowns" value={chosenGroup?.id} onChange={(e) => setGroupId(e.target.value)}>
+                      {grouped.map((x) => <option key={x.id} value={x.id}>{x.project.code}: {x.code ? x.code + " " : ""}{x.name.slice(0, 60)}</option>)}
+                    </select>
+                  </div>
+                  <GroupBars ind={chosenGroup} roll={chosenGroup.disagg} />
+                  <p><small>{chosenGroup.disagg.counted} of {chosenGroup.disagg.total} approved value{chosenGroup.disagg.total === 1 ? "" : "s"} include a breakdown{chosenGroup.aggregation === "latest" ? " (the latest one is shown)" : ""}. Values without a breakdown are in the indicator total but not in these groups.</small></p>
+                </div>
+              )}
             </>
           )}
 

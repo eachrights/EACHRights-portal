@@ -3,7 +3,17 @@
 const NAVY = "053F22", ACCENT = "066F38", MUTED = "65758A", FONT = "Calibri";
 const hex = (c) => c.replace("#", "");
 
-export function buildPptx(Pptx, slides, fileTitle) {
+// Reads the logo file once so it can be placed on the title slide. Returns { data, ratio } or null.
+export async function loadLogo(src) {
+  try {
+    const blob = await (await fetch(src)).blob();
+    const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+    const ratio = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im.naturalWidth / im.naturalHeight || 3); im.onerror = () => ok(3); im.src = url; });
+    return { data: String(url).replace(/^data:/, ""), ratio };
+  } catch { return null; }
+}
+
+export function buildPptx(Pptx, slides, fileTitle, logo) {
   const pptx = new Pptx();
   pptx.layout = "LAYOUT_WIDE"; // 13.33 x 7.5 in
   pptx.title = fileTitle;
@@ -12,6 +22,11 @@ export function buildPptx(Pptx, slides, fileTitle) {
     const sl = pptx.addSlide();
     if (s.type === "title") {
       sl.background = { color: NAVY };
+      if (logo) { // white plate so the logo shows on the dark background
+        const h = 0.9, w = h * logo.ratio;
+        sl.addShape(pptx.ShapeType.roundRect, { x: 0.6, y: 0.5, w: w + 0.4, h: h + 0.3, fill: { color: "FFFFFF" }, line: { color: "FFFFFF" }, rectRadius: 0.08 });
+        sl.addImage({ data: logo.data, x: 0.8, y: 0.65, w, h });
+      }
       sl.addText(s.title, { x: 0.8, y: 2.4, w: 11.5, h: 1.4, fontFace: FONT, fontSize: 44, bold: true, color: "FFFFFF" });
       sl.addText(s.subtitle || "", { x: 0.8, y: 3.9, w: 11.5, h: 0.6, fontFace: FONT, fontSize: 18, color: "C3DCCB" });
       return;
@@ -46,6 +61,24 @@ export function buildPptx(Pptx, slides, fileTitle) {
         { x: 0.6, y: 1.7, w: 12.1, h: 5, barDir: "col", chartColors: s.series.map((x) => hex(x.color)), showLegend: s.series.length > 1, legendPos: "b", legendFontSize: 12, catAxisLabelFontSize: 12, valAxisLabelFontSize: 11, valAxisLabelFormatCode: "#,##0", valGridLine: { color: "E4E9EF", size: 0.5 }, barGapWidthPct: 50 });
     }
 
+    if (s.type === "breakdown") {
+      const n = s.panels.length, gap = 0.25, w = (12.1 - gap * (n - 1)) / n;
+      s.panels.forEach((pn, i) => {
+        const x = 0.6 + i * (w + gap);
+        sl.addText(pn.label, { x, y: 1.65, w, h: 0.4, fontFace: FONT, fontSize: 16, bold: true, color: NAVY });
+        sl.addChart(pptx.charts.BAR, [{ name: pn.label, labels: pn.labels, values: pn.values }],
+          { x, y: 2.05, w, h: 4.7, barDir: "col", chartColors: [ACCENT], showValue: true, dataLabelFontSize: 11, dataLabelFormatCode: "#,##0", catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, valAxisLabelFormatCode: "#,##0", valGridLine: { color: "E4E9EF", size: 0.5 }, showLegend: false, barGapWidthPct: 40 });
+      });
+    }
+
+    if (s.type === "grid") {
+      const last = s.rows.length - 1;
+      const head = s.head.map((h, ci) => ({ text: String(h), options: { bold: true, color: "FFFFFF", fill: { color: ACCENT }, align: ci === 0 ? "left" : "center" } }));
+      const body = s.rows.map((r, ri) => r.map((c, ci) => ({ text: String(c), options: { bold: ci === 0 || ri === last || ci === r.length - 1, color: NAVY, align: ci === 0 ? "left" : "center", ...(ri === last ? { fill: { color: "E8F3EC" } } : {}) } })));
+      const cw = (12.1 - 3) / Math.max(1, s.head.length - 1);
+      sl.addTable([head, ...body], { x: 0.6, y: 1.8, w: 12.1, colW: [3, ...Array(s.head.length - 1).fill(cw)], rowH: 0.5, fontFace: FONT, fontSize: 14, border: { type: "solid", color: "DDE3EA", pt: 0.75 } });
+    }
+
     if (s.type === "closing") {
       sl.addText(s.items.map((t) => ({ text: t, options: { bullet: true, breakLine: true } })), { x: 0.8, y: 1.7, w: 11.7, h: 4.9, fontFace: FONT, fontSize: 18, color: NAVY, valign: "top", paraSpaceAfter: 8 });
     }
@@ -53,8 +86,8 @@ export function buildPptx(Pptx, slides, fileTitle) {
   return pptx;
 }
 
-export async function downloadPptx(slides, fileTitle) {
+export async function downloadPptx(slides, fileTitle, logo) {
   const mod = await import("pptxgenjs");
-  const pptx = buildPptx(mod.default || mod, slides, fileTitle);
+  const pptx = buildPptx(mod.default || mod, slides, fileTitle, logo);
   await pptx.writeFile({ fileName: fileTitle.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") + ".pptx" });
 }

@@ -10,10 +10,12 @@ import LibraryPicker from "../components/LibraryPicker.jsx";
 import IndicatorMatrixImport from "../components/IndicatorMatrixImport.jsx";
 import ResultsHierarchy from "../components/ResultsHierarchy.jsx";
 import MilestonesTab from "../components/MilestonesTab.jsx";
+import PeriodTargets from "../components/PeriodTargets.jsx";
 
+import { useProject } from "../lib/projectContext.jsx";
 export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId }) {
   const [projects, setProjects] = useState([]);
-  const [projectId, setProjectId] = useState("");
+  const { projectId } = useProject();
   const [view, setView] = useState("framework");
   const [nodes, setNodes] = useState([]);
   const [error, setError] = useState("");
@@ -29,9 +31,8 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
   const [milestones, setMilestones] = useState([]);   // all milestones of the project, grouped per indicator in the details panel
 
   useEffect(() => {
-    supabase.from("projects").select("id, code, name, donor_id, start_date").order("code").then(({ data }) => {
+    supabase.from("projects").select("id, code, name, donor_id, start_date, end_date, reporting_frequency").order("code").then(({ data }) => {
       setProjects(data || []);
-      if (data?.length) setProjectId(data.find((x) => x.id === initialProjectId)?.id || data[0].id);
     });
   }, []);
   const project = projects.find((p) => p.id === projectId);
@@ -89,12 +90,7 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
         <p>Each project has a results chain: impact, outcome, output, activity and input. Indicators link to the result they measure.</p>
       </div>
       <div className="card row fw-bar">
-        <label>Project
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            {projects.length === 0 && <option value="">No projects yet</option>}
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.code}: {p.name}</option>)}
-          </select>
-        </label>
+        {project && <strong>{project.code}: {project.name}</strong>}
         {projectId && nodes.length > 0 && (
           <span className="status-line">
             {latest?.status === "pending" ? <span className="tag pending">Version {latest.version_no} waiting for sign-off</span>
@@ -110,12 +106,17 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
         <div className="tabs fw-tabs">
           <button className={view === "framework" ? "on" : ""} onClick={() => setView("framework")}>Results</button>
           <button className={view === "milestones" ? "on" : ""} onClick={() => setView("milestones")}>Milestones{milestones.length ? ` (${milestones.length})` : ""}</button>
+          <button className={view === "targets" ? "on" : ""} onClick={() => setView("targets")}>Period targets</button>
           <button className={view === "versions" ? "on" : ""} onClick={() => setView("versions")}>Versions and sign-off</button>
         </div>
       )}
 
       {view === "milestones" && projectId && project && (
         <MilestonesTab project={project} projectId={projectId} periodMonths={periodMonths} inds={inds} milestones={milestones} canEdit={canEdit} onChanged={load} />
+      )}
+
+      {view === "targets" && projectId && project && (
+        <PeriodTargets project={project} periodMonths={periodMonths} inds={inds} canEdit={canEdit} />
       )}
 
       {view === "versions" && projectId && <FrameworkVersions projectId={projectId} canEdit={canEdit} canSignoff={canSignoff} myId={myId} onChanged={load} />}

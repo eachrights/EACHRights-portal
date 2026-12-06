@@ -1,5 +1,47 @@
 # Staff and M&E Portal (React + Supabase)
 
+**Setting it up or releasing an update? Follow `DEPLOYMENT.md`** (database order, edge functions and their secrets, Vercel settings).
+
+## Current state at a glance
+
+**What it is.** One portal for EACHRights staff: attendance, leave and requisitions, plus project monitoring and evaluation (frameworks, indicators, forms and data review, reports, risks, complaints, beneficiary register).
+
+**Stack.** React 18 and Vite in the browser (pages load only when opened, addresses look like `#/page`). Supabase for sign-in, the Postgres database, file storage and five edge functions. Hosted on Vercel. There is no other server.
+
+**Menu.**
+- *Home:* Dashboards (charts, slideshow, PowerPoint), Notifications.
+- *My work:* Attendance (QR and scanner), Requisitions, Leave, Calendar, Complaints & feedback.
+- *M&E:* Projects, Workplan, Risks & learning, Frameworks, Indicators, Forms, Beneficiaries & cases, Data table, Approvals & portfolio, Reports.
+- *Finance:* Requisitions to approve (Finance and executive director only).
+- *Administration:* Admin (staff, roles, project access), Audit log.
+
+**Roles.** Project manager, project officer, communications, executive director, M&E officer, M&E manager, IT admin, finance. Who can do what is written in three places that must agree: `src/roles.js`, the SQL helper functions, and the invite function. `npm run check:roles` compares them and runs before every build.
+
+**Where the rules are enforced.** In the database, not the screens. Row Level Security and SQL functions decide; the React code only hides buttons that would be refused. The two rule sets people ask about most:
+- *Requisition approval order* (`decide_requisition()`, schema_v25): Finance clears first, then the executive director gives final approval. Nobody decides their own requisition, a rejection needs a reason, and each rejection records the stage. Currency and the budget check came later (v36, v37).
+- *Data review and period locks* (schema_v31): indicator values and form submissions are approved, returned (comment required) or rejected. The M&E manager or executive director signs off a reporting period, which is refused while anything in it is still waiting; once locked, nothing in it can be added, changed, moved or deleted until the executive director or IT unlocks it with a reason.
+
+**Database.** `supabase/schema.sql` then `schema_v2.sql` to `schema_v38.sql`, run once each in order (list in `DEPLOYMENT.md`). The latest is v38 (passwords the database forces people to change). Never edit a migration that has already been run; add a new `schema_vNN.sql`.
+
+**Edge functions.** `invite-staff` and `manage-staff` are needed to add and manage staff. `google-sync`, `google-oauth-callback` and `send-notification-emails` are optional (Google Calendar, email reminders).
+
+**Offline.** `public/sw.js` keeps a copy of the app files so the portal opens without signal; data always comes from Supabase. The cache name carries a build id (the Vercel commit, or the build time elsewhere), so each release starts a fresh cache and removes the old one.
+
+**Commands.**
+- `npm run dev` (port 5173 only), `npm run build` (runs the role check first), `npm run check:roles`.
+- `npm test` runs the automated tests (see below).
+
+**Tests (`tests/`).** `npm test` needs no Supabase project. The SQL tests load the real `decide_requisition()`, `lock_period()`, `unlock_period()` and lock triggers from the migration files into an in-memory Postgres (PGlite), with only the signed-in user, their role and a few tables stubbed; they cover the approval order and the period-lock rules above. A smaller set covers the screens' own date, period and budget arithmetic. Not covered: Row Level Security policies, the other SQL functions, edge functions, and anything in a browser. When you change either rule set, change its test in the same release.
+
+**Known gaps** (also listed in `CHANGES.md`): the recent releases were checked by bundling and by the tests, not in a browser or against a live Supabase project, so run each new migration on a test project first. Risks and learning are not in the project backup file. Complaints have no public intake form yet.
+
+**Where to read more.** `DEPLOYMENT.md` for setup and release steps. `CHANGES.md` for what each release changed, newest first. The sections below are the migration notes, oldest first; they explain how each feature works and what it needs.
+
+---
+
+## Migration notes, oldest first
+
+### Original setup (version 1)
 1. Create a Supabase project, then run `supabase/schema.sql` in the SQL Editor.
 2. Copy `.env.example` to `.env` and fill in your project URL and anon key.
 3. `npm install` then `npm run dev`.
@@ -53,7 +95,7 @@ Status bands (on track 75%+, at risk 40–74%, behind under 40%) are set in `src
 
 ## Add, edit and delete (schema_v10.sql)
 Run `supabase/schema_v10.sql` after v9 (the buttons need it, otherwise edits and deletes are refused).
-- **Leave, travel, expenses:** staff can edit or withdraw their own request while it is pending. Approved and rejected records are locked.
+- **Leave and requisitions (trips and expenses):** staff can edit or withdraw their own request while it is pending (for a requisition, while it is awaiting finance). Approved and rejected records are locked.
 - **Attendance:** staff can correct or delete their own entries.
 - **Indicator values:** the person who entered a value can edit or delete it until it is approved; approvers can correct or delete any value.
 - **Indicators and projects (IT admin):** edit and delete under Admin; project delete needs the project code typed to confirm.
@@ -179,7 +221,7 @@ Run `supabase/schema_v18.sql` after v17. Travel and expense claims are visible t
 No SQL step. **Redeploy `invite-staff`**: `supabase functions deploy invite-staff`.
 
 - Admin > Staff and roles now asks for a **Temporary password** (8+ characters; "Generate" makes a random one). The account is created straight away with that password, with no invitation email. Give the password to the person yourself.
-- At first sign-in the portal shows a "Set a new password" screen and nothing else works until they choose their own. The flag (`must_change_password` in the user's metadata) is cleared when they save.
+- At first sign-in the portal shows a "Set a new password" screen and nothing else works until they choose their own. The lock is `must_change_password` in the user's `app_metadata` (they cannot edit it). From `schema_v38.sql` the database enforces it: until the password is changed, no role, table or stored file is accessible, and the database clears the lock itself when the password changes. Run `schema_v38.sql` BEFORE deploying the updated `invite-staff` and `manage-staff`, otherwise newly flagged people could not clear the lock.
 
 
 ## Manage staff: reset password, edit email, deactivate, delete
@@ -196,5 +238,67 @@ In Admin > Staff and roles, each person (other than you, and IT admins unless yo
 
 ## Creating projects and assigning them (schema_v20.sql)
 Run `supabase/schema_v20.sql` in the SQL Editor after v19. The executive director (and IT) can create a project, assign it to a project manager and name an assistant. Anyone else can do the same once given the power under **Admin > Staff and roles > Can create projects** (only people who can assign roles may change it, and nobody can change their own). The creator, the manager and the assistant automatically get access to the project. Creators can edit the projects they created; only IT and the executive director can delete a project.
-#   E A C H R i g h t s - p o r t a l  
- 
+
+## Disaggregated data and audit log (schema_v26.sql)
+Run `supabase/schema_v26.sql` after v25. No new packages.
+- **Set up:** Indicators > Manage indicators > edit an indicator > **Breakdown groups**. Tick Sex, Age group, Disability or Location (or add your own) and list the groups, separated by commas.
+- **Enter:** on Enter and review data, indicators with breakdown groups show a box per group. Every list must add up to the value (the database checks this too).
+- **Read:** Indicators > **Results by group** shows approved totals and shares per group.
+- **Audit log:** Administration > Audit log, for IT, the executive director and M&E managers. Add table names to the list at the bottom of schema_v26.sql to audit more tables.
+
+## Notifications and reminders (schema_v29.sql)
+1. Run `supabase/schema_v29.sql` in the SQL Editor after v28.
+2. **Emails (optional but recommended).** Create a Resend account (resend.com), verify the domain you will send from, and make an API key. Then, in a terminal:
+   - `supabase secrets set RESEND_API_KEY=... EMAIL_FROM="EACHRights Portal <portal@yourdomain.org>" PORTAL_URL=https://your-portal-address CRON_SECRET=<a long random value>`
+   - `supabase functions deploy send-notification-emails --no-verify-jwt`
+3. **Schedules.** In Supabase, Database > Extensions, switch on `pg_cron` and `pg_net` (the file also tries to do this itself). Open `supabase/schema_v29b_schedules.sql`, replace `YOUR-PROJECT-REF` and `YOUR-LONG-RANDOM-SECRET` (the same value as CRON_SECRET), and run it. Without this step, notifications still appear in the portal but no reminders or emails go out by themselves.
+4. **Test.** Sign in as IT, open **Notifications > Run reminders now**. Raise a requisition as one person and check that Finance sees "A requisition is waiting for you" (and gets an email within about 5 minutes).
+- **Who is told what:** see CHANGES.md. Each person can switch emails off on the Notifications page; in-app notifications always stay on.
+- **Change the timing:** edit the three numbers at the top of `run_reminders()` in schema_v29.sql (days before a report is due, days of grace for period data, days before a waiting item is reminded), then run the `create or replace function` again.
+- **Report due dates** come from the project's "next report due" date. Update it after each report is sent, or the reminders will keep saying it is overdue.
+
+## Audit log and Reports (schema_v30.sql)
+Run `supabase/schema_v26.sql` (if not already) and then `supabase/schema_v30.sql`. The audit log only records changes made after v26 was run. Reports need no setup: open **Reports**, choose a report and press **Generate report**.
+- **Project narrative report** needs the `docx` package: run `npm install` after pulling this version.
+
+
+## Beneficiary and case register (schema_v33.sql)
+Run `supabase/schema_v33.sql` after v32 (it also switches on the `pg_trgm` and `pgcrypto` extensions). No new packages. Menu: **M&E > Beneficiaries & cases**.
+- **One record per person** with a unique ID (B-000001), sex, date of birth (or estimated age), disability, vulnerable group, location and phone. The ID number is never stored: only a salted hash (to catch duplicates) and the last 4 characters.
+- **Duplicates:** before saving, the register checks ID number, phone, date of birth and similar names (spelling and name order do not matter). Possible matches are listed; staff either add the existing person to their project or confirm they are different people. The same ID number can never be registered twice. Managers can merge two records (Record management inside a person).
+- **Consent:** nobody can be registered, and no case can be opened, without consent to keep their records. For anyone under 18 a parent or guardian's name is required. Each purpose (records, sharing with referral partners, follow-up contact, donors, story and media) is recorded with date, method and who gave it, and can be withdrawn. A referral out needs referral-sharing consent.
+- **Cases** use the same issue list as the DM3 form. **Referrals** have a partner, service, follow-up date (14 days by default) and status; overdue follow-ups show in red.
+- **Unique people reached:** the last tab counts each person once across cases, referrals and projects, by sex, age group (0-17, 18-24, 25-34, 35-49, 50+), vulnerable group, county and issue, with no names.
+- **Who can do what** (src/roles.js and the helpers at the top of schema_v33.sql): project officers, project managers, M&E officers, M&E managers and the executive director use the register. Project officers and managers see only people in projects they belong to; M&E officers, M&E managers and the executive director see all. IT admin and Finance cannot open personal records. Merging: project managers, M&E officers and managers, executive director. Erasing: M&E manager and executive director.
+- **Accountability:** every change is in the Audit log without personal values (it shows which fields changed), and every time a record is opened is logged as "Opened".
+- **Erasure on request:** removes name, phone, ID details, village and case notes; sex, birth year, county, vulnerable group and case counts stay so earlier reports do not change.
+- The DM3 form still works for clinic-level counts. Compare its totals with the register's "Cases opened" and "Unique people reached" while both run side by side.
+- This supports, but does not replace, your data protection compliance: register with the Office of the Data Protection Commissioner, keep a privacy notice (the form records version v1) and set a retention period.
+
+
+## Budget check on requisitions (schema_v36.sql)
+Run `supabase/schema_v36.sql` after v35 (it only needs v25). No new packages. Where: **Finance**, open a requisition that is waiting for Finance or for the executive director.
+- The panel shows the project's budget, what is already approved, what Finance has cleared and is waiting for the executive director, this requisition, and what would be left. A red warning appears if it would go over the project budget or the chosen line.
+- Finance can choose the **budget line** the requisition is charged to (optional, saved straight away). The executive director sees the choice. Line figures count only approved requisitions charged to that line.
+- The figures come from a database function, not from what Finance can normally open, so Finance sees them for every project they review without gaining access to budget lines.
+- Amounts are compared as entered; requisitions have no currency, so the project's currency is assumed. Importing a donor plan again clears the line choice on requisitions that pointed at the old lines.
+
+## Risks and learning (schema_v35.sql)
+Run `supabase/schema_v35.sql` after v34. No new packages. Menu: **Risks & learning**.
+- **Assumptions stay on the Frameworks page.** A risk can be linked to a framework item and shows that item's assumption beside it. The register's "Assumptions without a risk" view lists the assumptions nobody is watching yet.
+- **Risk register:** each risk has one owner, a likelihood and an impact from 1 to 5 (rating = likelihood x impact: low 1-4, medium 5-9, high 10-15, critical 16-25), mitigation, a fallback plan and a next review date. Record a review from the risk screen; the rating, status and owner history builds itself. Risks are never deleted: close them with a reason.
+- **Learning log:** lessons learned, and adaptive-management decisions (the evidence, what was decided, why, who agreed it, a date to check it, and later what happened and whether it worked). Anyone who manages risks can propose a decision; a project manager, M&E manager or the executive director agrees it.
+- **Who sees what:** anyone who can see a project can read its risks and learning; whole-organisation lessons are open to all staff. Project officers, project managers, M&E staff and the executive director log and edit; a risk's owner can always review their own risk. Do not name individuals in a risk. There is no restricted/confidential flag, so route sensitive matters (fraud, safeguarding) through their own process and keep the register to the risk itself.
+- **Reminders** (daily, needs pg_cron from schema_v29b): owners before and after a review date, decision-makers when a follow-up date passes. After 90 days overdue the reminders stop, but the register and reports still show the risk as overdue. Re-run the last part of v35 if you ever re-run v29.
+- **Reports:** a Risks and learning report, and the narrative and donor reports now use the register and the learning log.
+
+## Complaints and feedback (schema_v34.sql)
+Run `supabase/schema_v34.sql` after v33. No new packages. Menu: **My work > Complaints & feedback**.
+- **Anyone on staff can log** a complaint, suggestion, appreciation or request for information, with the channel it came by (hotline, suggestion box, community meeting...), category, project (if known) and who raised it. It can be anonymous (no name or contact is saved).
+- **Confidential by design:** safeguarding / sexual exploitation and abuse, fraud or corruption, staff conduct and data privacy cases are confidential automatically, and anything can be marked confidential (never undone). Only the executive director, the M&E manager, the person it is assigned to and the person who logged it can open a confidential case. Everyone else sees nothing, not even a count in the list. Every opening is logged in the Audit log.
+- **Who handles what:** project officers, project managers, M&E officers, M&E managers and the executive director see and handle non-confidential cases in their projects. Project managers, M&E managers and the executive director assign cases. Other staff (Finance, Communications, IT) can log cases and follow only their own.
+- **Status and deadlines:** Received, Acknowledged, Investigating, Escalated, Resolved, Closed. Complaints must be acknowledged within 2 days (1 if confidential) and resolved within 14 days (30 if confidential); overdue items show in red. Change the numbers in `complaints_rules()` in schema_v34.sql. Resolving or closing needs a written resolution; closing needs the complainant's feedback on the outcome (or "not asked" / "could not be reached").
+- **History:** status and assignment changes are written to the case history by the database; staff add notes and log contacts with the complainant.
+- **Summary tab:** counts and timings only (received, open, overdue, acknowledged and resolved on time, average days to resolve, satisfaction, by type, category, channel, status and sex), never complaint text.
+- The Audit log records that fields changed, not their content. Complaints are never deleted; close them instead.
+- Not included yet: a public form or hotline intake without sign-in, emails or in-app reminders for overdue cases, and linking a complaint to a person in the beneficiary register (left out on purpose to keep confidential cases separate).

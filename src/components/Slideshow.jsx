@@ -21,6 +21,19 @@ function Slide({ s }) {
             {s.series.length > 1 && <ul className="legend row-legend">{s.series.map((x) => <li key={x.name}><i style={{ background: x.color }} />{x.name}</li>)}</ul>}
           </>
         )}
+        {s.type === "breakdown" && (
+          <div className="slide-panels">
+            {s.panels.map((pn) => <div key={pn.label}><h3>{pn.label}</h3><Columns labels={pn.labels} series={[{ name: pn.label, color: "#066f38", values: pn.values }]} label={`${s.title}: ${pn.label}`} height={280} /></div>)}
+          </div>
+        )}
+        {s.type === "grid" && (
+          <div className="scroll">
+            <table className="slide-grid">
+              <thead><tr>{s.head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
+              <tbody>{s.rows.map((r, i) => <tr key={i} className={i === s.rows.length - 1 ? "total" : ""}>{r.map((c, j) => (j === 0 ? <th key={j} scope="row">{c}</th> : <td key={j}>{c}</td>))}</tr>)}</tbody>
+            </table>
+          </div>
+        )}
         {s.type === "closing" && <ul className="attention">{s.items.map((t) => <li key={t}>{t}</li>)}</ul>}
       </div>
       {s.note && <p className="slide-note">{s.note}</p>}

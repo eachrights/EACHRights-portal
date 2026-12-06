@@ -7,9 +7,10 @@ import RowActions from "../components/RowActions.jsx";
 const SHOW_FIRST = 8;
 const EMPTY_ITEM = { section: "activity", activity: "", ref: "", description: "", person: "", organisation: "", periods: [], risk: "", mitigation: "" };
 
+import { useProject } from "../lib/projectContext.jsx";
 export default function Workplan({ canEdit, initialProjectId }) {
   const [projects, setProjects] = useState([]);
-  const [projectId, setProjectId] = useState("");
+  const { projectId } = useProject();
   const [d, setD] = useState(null);
   const [tab, setTab] = useState("activities");
   const [showAll, setShowAll] = useState(false);
@@ -24,7 +25,6 @@ export default function Workplan({ canEdit, initialProjectId }) {
   useEffect(() => {
     supabase.from("projects").select("id, code, name, donor_id").order("code").then(({ data }) => {
       setProjects(data || []);
-      if (data?.length) setProjectId(data.find((x) => x.id === initialProjectId)?.id || data[0].id);
     });
   }, []);
 
@@ -120,13 +120,7 @@ export default function Workplan({ canEdit, initialProjectId }) {
   return (
     <section>
       <h1>Workplan</h1>
-      <div className="card row">
-        <label>Project
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.code}: {p.name}</option>)}
-          </select>
-        </label>
-      </div>
+      {projects.find((p) => p.id === projectId) && <p className="page-project-line"><strong>{projects.find((p) => p.id === projectId).code}: {projects.find((p) => p.id === projectId).name}</strong></p>}
 
       <div className="summary-strip" role="group" aria-label="Framework summary">
         {[["Impact", count("impact")], ["Outcome", count("outcome")], ["Output", count("output")], ["Activity", count("activity")], ["Indicators linked", linked]].map(([l, n]) => (

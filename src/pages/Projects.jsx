@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
+import { useProject } from "../lib/projectContext.jsx";
 import { supabase } from "../supabaseClient";
 import { removeRow } from "../lib/crud";
 import { currentValue, percent } from "../lib/indicators";
 import ProjectImport from "./ProjectImport";
 import ProjectPlan from "./ProjectPlan";
 import ProjectBackupImport from "./ProjectBackupImport";
+import ProjectTeam from "../components/ProjectTeam.jsx";
+import AccessInbox from "../components/AccessInbox.jsx";
 import { downloadBackup, downloadProjectWorkbook } from "../lib/projectBundle";
 
 const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -15,7 +18,9 @@ const TEXT = ["code", "name", "donor", "grant_number", "summary", "currency", "c
 const EMPTY = { code: "", name: "", donor: "", grant_number: "", start_date: "", end_date: "", status: "active", manager_id: "", assistant_id: "", summary: "",
   budget: "", currency: "KES", country: "Kenya", region: "", sites: "", theme: "", target_group: "", partners: "", reporting_frequency: "", next_report_due: "" };
 
-function ProjectForm({ initial, people, donors = [], onSave, onCancel, busy }) {
+function ProjectForm({ initial, people, members = [], donors = [], onSave, onCancel, busy }) {
+  const [team, setTeam] = useState(members);
+  const toggle = (id) => setTeam((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
   const [f, setF] = useState({ ...EMPTY, ...Object.fromEntries(Object.entries(initial || {}).filter(([k]) => k in EMPTY).map(([k, v]) => [k, v ?? ""])) });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const badDates = f.start_date && f.end_date && f.end_date < f.start_date;
@@ -44,6 +49,21 @@ function ProjectForm({ initial, people, donors = [], onSave, onCancel, busy }) {
             {people.filter((x) => x.id !== f.manager_id).map((x) => <option key={x.id} value={x.id}>{x.full_name || "(no name)"}</option>)}
           </select>
         </label>
+        <fieldset className="wide" style={{ border: "1px solid var(--line, #ddd)", borderRadius: 6, padding: ".5rem .75rem" }}>
+          <legend>Project team (only these people, the manager and the assistant can see this project)</legend>
+          <div className="row" style={{ flexWrap: "wrap", gap: ".25rem 1rem" }}>
+            {people.map((x) => {
+              const fixed = x.id === f.manager_id || x.id === f.assistant_id;
+              return (
+                <label key={x.id} style={{ display: "inline-flex", gap: ".35rem", alignItems: "center" }}>
+                  <input type="checkbox" checked={fixed || team.includes(x.id)} disabled={fixed} onChange={() => toggle(x.id)} />
+                  {x.full_name || "(no name)"}{fixed && <small> (manager or assistant)</small>}
+                </label>
+              );
+            })}
+          </div>
+          <small>IT and the executive director can always see every project for oversight.</small>
+        </fieldset>
         <label className="wide">Summary (two or three lines on what the project does)
           <textarea rows={3} value={f.summary} onChange={set("summary")} />
         </label>
@@ -67,25 +87,29 @@ function ProjectForm({ initial, people, donors = [], onSave, onCancel, busy }) {
         </div>
       </details>
       <div className="row">
-        <button onClick={() => onSave(f)} disabled={busy || badDates || !f.code.trim() || !f.name.trim()}>Save project</button>
+        <button onClick={() => onSave(f, team)} disabled={busy || badDates || !f.code.trim() || !f.name.trim()}>Save project</button>
         <button className="ghost" onClick={onCancel}>Cancel</button>
       </div>
     </div>
   );
 }
 
-export default function Projects({ canSeeCosts, canCreate, canDelete, canImport, go }) {
+export default function Projects({ canSeeCosts, canCreate, canDelete, canImport, go, userId, seesAll }) {
+  const { projectId, setProjectId } = useProject();
   const [importing, setImporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [exporting, setExporting] = useState("");
   const [d, setD] = useState(null);
   const [sel, setSel] = useState("");
+  useEffect(() => { if (projectId) setSel(projectId); }, [projectId]);
   const [form, setForm] = useState(null); // null | "new" | "edit"
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
+  const [memberRows, setMemberRows] = useState([]);
+  useEffect(() => { supabase.from("project_members").select("project_id, user_id").then(({ data }) => setMemberRows(data || [])); }, [tick]);
 
-  async function saveProject(f) {
+  async function saveProject(f, team = []) {
     setBusy(true); setNote(null);
     const payload = {
       ...Object.fromEntries(TEXT.map((k) => [k, f[k].trim() || null])),
@@ -99,9 +123,24 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
       ? supabase.from("projects").update(payload).eq("id", sel).select().single()
       : supabase.from("projects").insert(payload).select().single();
     const { data, error } = await q;
+    if (error) {
+      setBusy(false);
+      return setNote({ type: "error", text: /duplicate/i.test(error.message) ? "A project with that code already exists." : error.message });
+    }
+    // Assign the chosen people. The manager, assistant and creator are added by the database, so they are left alone here.
+    const auto = new Set([data.manager_id, data.assistant_id, data.created_by].filter(Boolean));
+    const { data: now } = await supabase.from("project_members").select("user_id").eq("project_id", data.id);
+    const have = new Set((now || []).map((m) => m.user_id));
+    const want = new Set(team.filter((u) => !auto.has(u)));
+    const add = [...want].filter((u) => !have.has(u)).map((u) => ({ project_id: data.id, user_id: u }));
+    const drop = [...have].filter((u) => !want.has(u) && !auto.has(u));
+    let teamErr = null;
+    if (add.length) { const r = await supabase.from("project_members").insert(add); teamErr = r.error; }
+    if (drop.length && !teamErr) { const r = await supabase.from("project_members").delete().eq("project_id", data.id).in("user_id", drop); teamErr = r.error; }
     setBusy(false);
-    if (error) return setNote({ type: "error", text: /duplicate/i.test(error.message) ? "A project with that code already exists." : error.message });
-    setNote({ type: "ok", text: form === "edit" ? "Project updated" : "Project added" });
+    if (teamErr) setNote({ type: "error", text: "The project was saved but the team could not be updated: " + teamErr.message });
+    else setNote({ type: "ok", text: form === "edit" ? "Project updated" : "Project added" });
+    setMemberRows((rows) => [...rows.filter((m) => m.project_id !== data.id), ...[...want, ...auto].map((u) => ({ project_id: data.id, user_id: u }))]);
     setSel(data.id); setForm(null); setTick((t) => t + 1);
   }
 
@@ -172,6 +211,7 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
           {canCreate && !form && !importing && !restoring && <button onClick={() => { setForm("new"); setNote(null); }}>New project</button>}
         </div>
       </div>
+      {seesAll && <AccessInbox projects={d.projects} people={d.people} onChanged={() => setTick((t) => t + 1)} />}
       {importing && (
         <ProjectImport canCreate={canCreate} projects={d.projects} onCancel={() => setImporting(false)}
           onDone={(id, c) => { setImporting(false); setSel(id); setTick((t) => t + 1); setNote({ type: "ok", text: `Imported ${c.workplan} workplan items, ${c.budget} budget lines and ${c.milestones} milestones.` }); }} />
@@ -190,7 +230,7 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
             {d.projects.map((p) => {
               const st = stats(p.id);
               return (
-                <tr key={p.id} className={"click" + (sel === p.id ? " sel" : "")} onClick={() => { setSel(p.id); setForm(null); }}>
+                <tr key={p.id} className={"click" + (sel === p.id ? " sel" : "")} onClick={() => { setSel(p.id); setProjectId(p.id); setForm(null); }}>
                   <td>{p.code}</td><td>{p.name}</td><td>{p.donor}</td><td><span className="tag">{STATUS[p.status] || p.status}</span></td>
                   <td>{st.nodes.length}</td><td>{st.inds.length}</td>
                   <td>{st.achievement == null ? "No data" : st.achievement + "%"}</td>
@@ -205,7 +245,7 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
         <div className="card detail">
           <h2>{project.code}: {project.name}</h2>
           {canCreate && form !== "edit" && <p className="row"><button className="ghost" onClick={() => { setForm("edit"); setNote(null); }}>Edit details</button>{canDelete && <button className="danger" disabled={busy} onClick={() => deleteProject(project)}>Delete project</button>}</p>}
-          {form === "edit" && <ProjectForm initial={project} people={d.people} donors={d.donors} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
+          {form === "edit" && <ProjectForm initial={project} members={memberRows.filter((m) => m.project_id === project.id).map((m) => m.user_id)} people={d.people} donors={d.donors} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
           {project.summary && <p>{project.summary}</p>}
           <dl className="facts">
             {[
@@ -222,6 +262,8 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
               ["Reporting", [FREQ[project.reporting_frequency || ""] !== "Not set" && FREQ[project.reporting_frequency || ""], project.next_report_due && `next due ${project.next_report_due}`].filter(Boolean).join(", ")],
             ].filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
+          <ProjectTeam project={project} people={d.people} members={memberRows.filter((m) => m.project_id === project.id).map((m) => m.user_id)}
+            canManage={!!seesAll || project.manager_id === userId || project.created_by === userId} onChanged={() => setTick((t) => t + 1)} />
 
           <ProjectPlan project={project} canSeeCosts={canSeeCosts} canEdit={canImport} version={tick} onChanged={() => setTick((t) => t + 1)} />
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useProject } from "../lib/projectContext.jsx";
 import { supabase } from "../supabaseClient";
 import { periodEnd } from "../lib/gcal";
 import AddToCalendar from "../components/AddToCalendar.jsx";
@@ -69,12 +70,16 @@ function GooglePanel() {
 }
 
 export default function Calendar({ profile, reviewer }) {
+  const { projectId, setProjectId } = useProject();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [team, setTeam] = useState(false);
   const [past, setPast] = useState(false);
   const [show, setShow] = useState({ leave: true, travel: true, milestone: true });
+  const [view, setView] = useState("month");          // "month" grid or "list"
+  const [cursor, setCursor] = useState(() => today().slice(0, 7));   // YYYY-MM being shown in the grid
+  const [picked, setPicked] = useState(today());      // day opened below the grid
   const [skipped, setSkipped] = useState(0);   // milestones left out because the project has no start date
 
   useEffect(() => {
@@ -103,7 +108,7 @@ export default function Calendar({ profile, reviewer }) {
         title: `${who(r)}${cap(r.leave_type)} leave`, sub: r.reason || "",
         event: { title: `${who(r)}${cap(r.leave_type)} leave${r.status === "pending" ? " (pending)" : ""}`, start: r.start_date, end: r.end_date, details: r.reason || "" },
       }));
-      (t.data || []).filter((r) => r.status !== "rejected").forEach((r) => out.push({
+      (t.data || []).filter((r) => r.status !== "rejected" && (!projectId || r.project_id === projectId)).forEach((r) => out.push({
         id: "t" + r.id, kind: "travel", start: r.depart_date, end: r.return_date, status: r.status,
         title: `${who(r)}Travel to ${r.destination}`, sub: [r.purpose, r.projects?.code].filter(Boolean).join(" · "),
         event: {
@@ -116,7 +121,7 @@ export default function Calendar({ profile, reviewer }) {
       const projects = Object.fromEntries((p.data || []).map((x) => [x.id, x]));
       const memberOf = new Set((mem.data || []).map((x) => x.project_id));
       let left = 0;
-      (ms.data || []).filter((m) => (reviewer && team) || memberOf.has(m.project_id)).forEach((m) => {
+      (ms.data || []).filter((m) => (!projectId || m.project_id === projectId) && ((reviewer && team) || memberOf.has(m.project_id))).forEach((m) => {
         const pr = projects[m.project_id];
         const due = pr && periodEnd(pr.start_date, m.period, months[pr.donor_id] || 6);
         if (!due) { left++; return; }
@@ -134,7 +139,7 @@ export default function Calendar({ profile, reviewer }) {
       setLoading(false);
     })();
     return () => { live = false; };
-  }, [team, profile.id, reviewer]);
+  }, [team, profile.id, reviewer, projectId]);
 
   const groups = useMemo(() => {
     const t = today();
@@ -150,6 +155,24 @@ export default function Calendar({ profile, reviewer }) {
     return g;
   }, [items, show, past]);
 
+  // Month grid: weeks start on Monday. Each day lists every item that covers it.
+  const grid = useMemo(() => {
+    const [y, m] = cursor.split("-").map(Number);
+    const first = new Date(Date.UTC(y, m - 1, 1));
+    const lead = (first.getUTCDay() + 6) % 7;
+    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const cells = Math.ceil((lead + days) / 7) * 7;
+    const visible = items.filter((x) => show[x.kind]);
+    return Array.from({ length: cells }, (_, i) => {
+      const dt = new Date(Date.UTC(y, m - 1, 1 - lead + i));
+      const key = dt.toISOString().slice(0, 10);
+      return { key, num: dt.getUTCDate(), inMonth: dt.getUTCMonth() === m - 1, list: visible.filter((x) => x.start <= key && x.end >= key) };
+    });
+  }, [items, show, cursor]);
+  const shiftMonth = (n) => { const [y, m] = cursor.split("-").map(Number); setCursor(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7)); };
+  const goToday = () => { setCursor(today().slice(0, 7)); setPicked(today()); };
+  const pickedItems = grid.find((c) => c.key === picked)?.list || items.filter((x) => show[x.kind] && x.start <= picked && x.end >= picked);
+
   const toggle = (k) => setShow({ ...show, [k]: !show[k] });
   const when = (x) => (x.start === x.end ? day(x.start) : `${day(x.start)} to ${day(x.end)}`);
 
@@ -159,14 +182,57 @@ export default function Calendar({ profile, reviewer }) {
       <GooglePanel />
       <p className="cal-note">Your leave, trips and project milestones in date order. Until you connect Google Calendar, each has an Add to Google Calendar button that opens Google with the event filled in.</p>
       <div className="card row cal-filters">
+        <span className="cal-views">
+          <button type="button" className={view === "month" ? "" : "ghost"} onClick={() => setView("month")}>Calendar</button>
+          <button type="button" className={view === "list" ? "" : "ghost"} onClick={() => setView("list")}>List</button>
+        </span>
         {Object.entries(KINDS).map(([k, label]) => (
           <label className="check" key={k}><input type="checkbox" checked={show[k]} onChange={() => toggle(k)} /> {label}</label>
         ))}
-        <label className="check"><input type="checkbox" checked={past} onChange={() => setPast(!past)} /> Show past</label>
+        {view === "list" && <label className="check"><input type="checkbox" checked={past} onChange={() => setPast(!past)} /> Show past</label>}
         {reviewer && <label className="check"><input type="checkbox" checked={team} onChange={() => setTeam(!team)} /> Whole team and all projects</label>}
       </div>
       {error && <p className="error">{error}</p>}
-      {loading ? <p className="loading">Loading…</p> : groups.length === 0 ? (
+      {view === "month" && !loading && (
+        <div className="cal-wrap">
+          <div className="cal-head">
+            <button type="button" className="ghost" onClick={() => shiftMonth(-1)} aria-label="Previous month">‹</button>
+            <h3>{monthOf(cursor + "-01")}</h3>
+            <button type="button" className="ghost" onClick={() => shiftMonth(1)} aria-label="Next month">›</button>
+            <button type="button" className="ghost" onClick={goToday}>Today</button>
+          </div>
+          <div className="cal-grid" role="grid">
+            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="cal-dow">{d}</div>)}
+            {grid.map((c) => (
+              <button type="button" key={c.key} onClick={() => setPicked(c.key)}
+                className={"cal-cell" + (c.inMonth ? "" : " out") + (c.key === today() ? " today" : "") + (c.key === picked ? " picked" : "")}>
+                <span className="cal-num">{c.num}</span>
+                {c.list.slice(0, 3).map((x) => <span key={x.id} className={"cal-chip k-" + x.kind} title={x.title}>{x.title}</span>)}
+                {c.list.length > 3 && <span className="cal-more">+{c.list.length - 3} more</span>}
+              </button>
+            ))}
+          </div>
+          <div className="cal-legend">
+            <span><i className="k-leave" /> Leave</span><span><i className="k-travel" /> Travel</span><span><i className="k-milestone" /> Milestone</span>
+          </div>
+          <div className="card cal-day">
+            <h3 style={{ marginTop: 0 }}>{day(picked)}</h3>
+            {pickedItems.length === 0 ? <p className="empty" style={{ margin: 0 }}>Nothing on this day.</p> : (
+              <table><tbody>
+                {pickedItems.map((x) => (
+                  <tr key={x.id}>
+                    <td><span className={"tag cal-" + x.kind}>{KINDS[x.kind]}</span></td>
+                    <td>{x.title}{x.sub && <><br /><small>{x.sub}</small></>}<br /><small>{when(x)}</small></td>
+                    <td>{x.kind !== "milestone" && <span className={"tag " + x.status}>{x.status}</span>}</td>
+                    <td className="cal-act"><AddToCalendar event={x.event} /></td>
+                  </tr>
+                ))}
+              </tbody></table>
+            )}
+          </div>
+        </div>
+      )}
+      {view === "list" && (loading ? <p className="loading">Loading…</p> : groups.length === 0 ? (
         <p className="empty">Nothing to show{past ? "" : " from today on"}.</p>
       ) : groups.map(([month, rows]) => (
         <div key={month} className="cal-month">
@@ -185,7 +251,8 @@ export default function Calendar({ profile, reviewer }) {
             </tbody>
           </table>
         </div>
-      ))}
+      )))}
+      {view === "month" && loading && <p className="loading">Loading…</p>}
       {skipped > 0 && <p className="cal-note"><small>{skipped} milestone{skipped === 1 ? "" : "s"} not listed because the project has no start date.</small></p>}
     </section>
   );

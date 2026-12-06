@@ -1,5 +1,6 @@
 import { supabase } from "../supabaseClient";
 import { currentValue } from "./indicators";
+import { rollup } from "./disaggregation";
 
 // Status bands used by every chart and slide, so the colours and wording always agree.
 export const BANDS = [
@@ -41,7 +42,9 @@ export async function loadDashboardData(canSeeCosts) {
       const current = currentValue(x, values);
       const pct = pctOf(x, current);
       const points = values.filter((r) => r.indicator_id === x.id).map((r) => ({ period: r.period, value: Number(r.value) }));
-      return { ...x, current, pct, band: bandOf(pct), points };
+      // approved breakdowns rolled up by group, only for indicators that are reported by sex, age, location and so on
+      const disagg = (x.disagg_config || []).length ? rollup(x, values) : null;
+      return { ...x, current, pct, band: bandOf(pct), points, disagg };
     });
     // every indicator counts; one with no target or no approved data yet counts as 0%
     const scored = indicators.filter((x) => x.pct != null);
