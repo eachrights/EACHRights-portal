@@ -45,6 +45,16 @@ export default function QuickClock({ onExit }) {
   );
 }
 
+export const quickClockIsOn = (userId) => read()?.userId === userId;
+
+// Sets this phone up (used by the switch below, and automatically after a first clock-in from the QR code).
+export async function enableQuickClockHere(userId) {
+  const { data, error } = await supabase.rpc("enable_quick_clock", { p_device: getDeviceId(), p_label: guessPhoneName() });
+  if (error) throw new Error(error.message);
+  try { localStorage.setItem(KEY, JSON.stringify({ key: data, userId })); }
+  catch { throw new Error("This browser cannot remember the setting. Turn off private browsing and try again."); }
+}
+
 // The switch on My attendance that sets this phone up.
 export function QuickClockSetup({ userId, onChange }) {
   const [on, setOn] = useState(() => read()?.userId === userId);
@@ -56,10 +66,8 @@ export function QuickClockSetup({ userId, onChange }) {
       if (error) return setError(error.message);
       forget(); setOn(false);
     } else {
-      const { data, error } = await supabase.rpc("enable_quick_clock", { p_device: getDeviceId(), p_label: guessPhoneName() });
-      if (error) return setError(error.message);
-      try { localStorage.setItem(KEY, JSON.stringify({ key: data, userId })); setOn(true); }
-      catch { return setError("This browser cannot remember the setting. Turn off private browsing and try again."); }
+      try { await enableQuickClockHere(userId); setOn(true); }
+      catch (e) { return setError(e.message); }
     }
     onChange?.();
   }

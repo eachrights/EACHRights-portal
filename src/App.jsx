@@ -157,6 +157,7 @@ function Login() {
       <form className="login-form" onSubmit={signIn} autoComplete="off" noValidate>
         <h2>Sign in</h2>
         <p className="login-sub">Use your work email and password.</p>
+        {(() => { try { return !!sessionStorage.getItem("clockToken"); } catch { return false; } })() && <p className="notice">Sign in once to clock in. After that, this phone will clock you in without signing in.</p>}
         {idleMsg && <p className="notice">You were signed out because of inactivity. Please sign in again.</p>}
         <label>Work email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus /></label>
         <PasswordField label="Password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" invalid={!!error} />
@@ -234,7 +235,7 @@ function Portal() {
   const [quickExit, setQuickExit] = useState(false); // "Sign in instead" on the quick clock screen
   const [profile, setProfile] = useState(null);
   const [tab, setTab] = useState(() => {
-    try { return tabFromHash() || (sessionStorage.getItem("googleResult") ? "calendar" : "dashboard"); } catch { return tabFromHash() || "dashboard"; }
+    try { return tabFromHash() || (sessionStorage.getItem("clockToken") ? "attendance" : sessionStorage.getItem("googleResult") ? "calendar" : "dashboard"); } catch { return tabFromHash() || "dashboard"; }
   });
   const [focus, setFocus] = useState(null);
   const [reload, setReload] = useState(0);

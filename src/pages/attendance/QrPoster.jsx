@@ -38,7 +38,7 @@ export default function QrPoster() {
         <div className="row att-head">
           <div>
             <h3>QR poster</h3>
-            <small>Print this A4 poster and put it up at the office. Staff scan it with their phone camera, sign in once if asked, then confirm. It only works on the office network, so a photo of it is useless away from the office. If a photo is ever shared around, make a new code.</small>
+            <small>Print this A4 poster and put it up at the office. Staff scan it with their phone camera, sign in the first time only, then confirm. It only works on the office network, so a photo of it is useless away from the office. If a photo is ever shared around, make a new code.</small>
           </div>
           <div className="row">
             <button className="ghost" onClick={rotate} disabled={busy || !token}>Make a new code</button>

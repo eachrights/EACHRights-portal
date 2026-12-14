@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../supabaseClient";
 import MyPhones from "./MyPhones.jsx";
-import { QuickClockSetup } from "./QuickClock.jsx";
+import { QuickClockSetup, quickClockIsOn, enableQuickClockHere } from "./QuickClock.jsx";
 import { getDeviceId } from "../../lib/device";
 import { RANGES, buildDays, dayKey, dayLabel, filterDays, hoursText, METRICS, rangeDays, timeOf, toMinutes, addDays } from "./attendanceUtils";
 
@@ -67,9 +67,16 @@ export default function MyAttendance({ profile }) {
       if (/QR code/i.test(error.message)) { clearToken(); setToken(""); }
       return setMsg({ ok: false, text: error.message });
     }
+    const fromQr = !!token;
     clearToken(); setToken("");
     const at = timeOf(data.at, tz);
-    setMsg({ ok: true, text: data.action === "clocked_out" ? `Clocked out at ${at}.` : `Clocked in at ${at}.` });
+    let text = data.action === "clocked_out" ? `Clocked out at ${at}.` : `Clocked in at ${at}.`;
+    // First clock-in from the QR code on this phone: set it up so the next scan needs no sign-in.
+    if (fromQr && !quickClockIsOn(profile.id)) {
+      try { await enableQuickClockHere(profile.id); text += " Next time, scanning the QR code will not ask you to sign in on this phone."; }
+      catch { /* the switch below still lets the person try again */ }
+    }
+    setMsg({ ok: true, text });
     load();
   }
 
