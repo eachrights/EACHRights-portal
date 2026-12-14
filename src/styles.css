@@ -1538,3 +1538,12 @@ button.link-btn:hover { background:none; color:var(--navy); }
 @keyframes boot-in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion: reduce) { .boot-ring, .boot-bar span, .spinner i, .dots b { animation-duration:3s; } .boot-card { animation:none; } }
 .narr-card { background:#2a7d3f; color:#fff; padding:.4rem .7rem; margin:1.2rem 0 .5rem; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+
+/* Report menu: one column per group, compact rows */
+.rp-library { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1rem; align-items:start; }
+.rp-library .rp-group { margin:0; min-width:0; }
+.rp-library .rp-group-head { display:block; border-bottom:2px solid var(--accent); padding-bottom:.4rem; margin-bottom:.5rem; }
+.rp-library .rp-group-head h2 { font-size:1rem; margin:0; }
+.rp-library .rp-cards { display:flex; flex-direction:column; gap:.4rem; }
+.rp-library .rp-card { display:flex; flex-direction:row; align-items:flex-start; gap:.6rem; width:100%; padding:.6rem .7rem; text-align:left; }
+.rp-library .rp-card-body > span, .rp-library .rp-card-body em { font-size:.78rem; }

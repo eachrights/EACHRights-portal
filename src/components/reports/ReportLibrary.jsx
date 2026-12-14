@@ -16,10 +16,10 @@ export const Glyph = ({ name }) => (
 );
 
 export const GROUPS = [
-  ["programme", "Programme reports", "How a whole programme is doing"],
-  ["project", "Project reports", "For donors, the board and the team"],
-  ["board", "Board", "From the Executive Director"],
-  ["operations", "Operations", "Data, risk and spending"],
+  ["project", "Projects and donors", "Progress and donor reporting"],
+  ["programme", "Programmes", "Performance across projects"],
+  ["operations", "Monitoring and operations", "Data, risk and spending"],
+  ["board", "Governance", "Reporting to the Board"],
 ];
 
 export default function ReportLibrary({ types, selected, onPick }) {
