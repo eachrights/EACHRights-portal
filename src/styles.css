@@ -1572,3 +1572,10 @@ aside .menu-toggle { display:none; }
   aside:not(.open) > nav, aside:not(.open) > .credit { display:none; }
 }
 @media print { .page-links, .skip { display:none !important; } }
+
+/* Clock in without signing in (scan the office QR code on a phone that was set up once) */
+.qc { min-height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1rem; padding:1.5rem; text-align:center; }
+.qc img { max-width:140px; height:auto; }
+.qc h1 { font-size:1.5rem; margin:0; }
+.qc-btn { font-size:1.25rem; padding:1rem 2.5rem; border-radius:999px; min-width:70vw; max-width:360px; }
+.qc-setup p { margin:0 0 .6rem; }

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
+import QuickClock, { canQuickClock } from "./pages/attendance/QuickClock.jsx";
 import { ORG_NAME, PORTAL_NAME, LOGO_SRC } from "./config";
 import { labelsFor, rolesOf, can, canAssign, canCreateProjects, canDeleteProjects, clearPermissionTable } from "./roles";
 import { loadPermissions, loadMyExtras } from "./lib/permissions";
@@ -229,6 +230,8 @@ export default function App() {
 function Portal() {
   const { projectId: chosenProject, setProjectId, programme: chosenProgramme } = useProject();
   const [session, setSession] = useState(null);
+  const [sessionChecked, setSessionChecked] = useState(false); // true once we know whether this browser is already signed in
+  const [quickExit, setQuickExit] = useState(false); // "Sign in instead" on the quick clock screen
   const [profile, setProfile] = useState(null);
   const [tab, setTab] = useState(() => {
     try { return tabFromHash() || (sessionStorage.getItem("googleResult") ? "calendar" : "dashboard"); } catch { return tabFromHash() || "dashboard"; }
@@ -272,7 +275,7 @@ function Portal() {
   }, [tab, profile]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setSessionChecked(true); });
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       if (event === "SIGNED_OUT") { window.history.replaceState(null, "", window.location.pathname + window.location.search); setTab("dashboard"); }
       setSession(s);
@@ -327,6 +330,10 @@ function Portal() {
   // After someone edits the matrix: load the table again and redraw every screen with the new rules.
   const refreshPermissions = async () => { await loadPermissions(); setPermsVersion((n) => n + 1); };
 
+  // A phone that was set up for it, scanning the office QR code, clocks in without signing in.
+  if (!session && !quickExit && canQuickClock()) {
+    return sessionChecked ? <QuickClock onExit={() => setQuickExit(true)} /> : <LoadingScreen text="Checking this phone" />;
+  }
   if (!session) return <Login />;
   // The lock lives in app_metadata (the person cannot edit it) and the database enforces it; the older user_metadata flag is still honoured for accounts not yet moved over.
   if (session.user.app_metadata?.must_change_password || session.user.user_metadata?.must_change_password || pending) {

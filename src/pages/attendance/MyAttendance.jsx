@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../../supabaseClient";
 import MyPhones from "./MyPhones.jsx";
+import { QuickClockSetup } from "./QuickClock.jsx";
 import { getDeviceId } from "../../lib/device";
 import { RANGES, buildDays, dayKey, dayLabel, filterDays, hoursText, METRICS, rangeDays, timeOf, toMinutes, addDays } from "./attendanceUtils";
 
@@ -121,6 +122,7 @@ export default function MyAttendance({ profile }) {
         </section>
       </div>
 
+      <QuickClockSetup userId={profile.id} onChange={load} />
       <MyPhones devices={devices} required={cfg.require_registered_device} onChange={load} />
 
       <div className="att-tiles">

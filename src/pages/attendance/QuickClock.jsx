@@ -33,11 +33,11 @@ export default function QuickClock({ onExit }) {
   useEffect(() => { call(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <main className="quick">
+    <main className="qc">
       <img src={LOGO_SRC} alt={ORG_NAME} />
       {who && <h1>{who.name}</h1>}
       {done ? <p className="notice" role="status">{done} You can close this page.</p>
-        : who ? <button className="quick-btn" onClick={() => call(true)} disabled={busy}>{busy ? "Checking…" : who.clocked_in ? "Clock out" : "Clock in"}</button>
+        : who ? <button className="qc-btn" onClick={() => call(true)} disabled={busy}>{busy ? "Checking…" : who.clocked_in ? "Clock out" : "Clock in"}</button>
         : !error && <p>Checking this phone…</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {!done && <button className="ghost" onClick={onExit}>Sign in instead</button>}
@@ -64,7 +64,7 @@ export function QuickClockSetup({ userId, onChange }) {
     onChange?.();
   }
   return (
-    <div className="card quick-setup">
+    <div className="card qc-setup">
       <p>{on ? "This phone can clock you in and out without signing in. Just scan the office QR code."
         : "On your own phone? Turn this on once, and scanning the office QR code will not ask you to sign in."}</p>
       <button className={on ? "ghost" : ""} onClick={toggle}>{on ? "Turn off" : "Clock without signing in"}</button>
