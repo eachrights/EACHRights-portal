@@ -1547,3 +1547,28 @@ button.link-btn:hover { background:none; color:var(--navy); }
 .rp-library .rp-cards { display:flex; flex-direction:column; gap:.4rem; }
 .rp-library .rp-card { display:flex; flex-direction:row; align-items:flex-start; gap:.6rem; width:100%; padding:.6rem .7rem; text-align:left; }
 .rp-library .rp-card-body > span, .rp-library .rp-card-body em { font-size:.78rem; }
+
+/* Page links: the M&E steps as one connected line, and "Go to" shortcuts under it */
+.page-links { display:block; margin:0 0 1.25rem; }
+.page-links a { text-decoration:none; }
+.page-links .chain { display:flex; list-style:none; margin:0 0 .5rem; padding:0; overflow-x:auto; position:relative; }
+.chain li { flex:1 0 auto; }
+.chain a { display:block; position:relative; padding:1.15rem .9rem .35rem 0; font-size:.85rem; color:var(--muted); white-space:nowrap; }
+.chain a::before { content:""; position:absolute; top:.3rem; left:0; width:9px; height:9px; border-radius:50%; border:2px solid #9bbba8; background:var(--canvas); }
+.chain li:not(:last-child) a::after { content:""; position:absolute; top:calc(.3rem + 5px); left:13px; right:4px; height:2px; background:#cfe0d5; }
+.chain a:hover { color:var(--accent); }
+.chain a[aria-current] { color:var(--navy); font-weight:600; }
+.chain a[aria-current]::before { background:var(--accent); border-color:var(--accent); box-shadow:var(--ring); }
+.page-links .related { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1.1rem; margin:0; font-size:.85rem; color:var(--muted); }
+.related a { display:inline-block; padding:.2rem 0; font-weight:500; border-bottom:1px solid #b9d5c4; }
+.related a:hover { border-bottom-color:var(--accent); }
+
+.skip { position:fixed; left:1rem; top:-4rem; z-index:100; background:#fff; padding:.6rem 1rem; border-radius:var(--r); box-shadow:var(--sh-2); }
+.skip:focus { top:1rem; }
+main:focus { outline:none; }
+aside .menu-toggle { display:none; }
+@media (max-width:900px) {
+  aside .menu-toggle { display:block; margin-left:auto; min-height:44px; background:transparent; border:1px solid rgba(255,255,255,.3); color:#fff; }
+  aside:not(.open) > nav, aside:not(.open) > .credit { display:none; }
+}
+@media print { .page-links, .skip { display:none !important; } }

@@ -7,6 +7,7 @@ const Attendance = lazy(() => import("./pages/Attendance.jsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const Leave = lazy(() => import("./pages/Leave.jsx"));
 const Appraisals = lazy(() => import("./pages/Appraisals.jsx"));
+import PageLinks from "./components/PageLinks.jsx";
 import IdleLogout from "./components/IdleLogout.jsx";
 const Requisitions = lazy(() => import("./pages/Requisitions.jsx"));
 const Finance = lazy(() => import("./pages/Finance.jsx"));
@@ -244,6 +245,8 @@ function Portal() {
     try { localStorage.setItem("navCollapsed", JSON.stringify(next)); } catch { /* preference just will not be remembered */ }
     return next;
   });
+  const [menuOpen, setMenuOpen] = useState(false); // phones only: the menu is folded behind a button
+  useEffect(() => setMenuOpen(false), [tab, reload]);
   useQueue(); // sends form submissions saved offline as soon as there is signal
   // Changing the address adds a history entry; the hashchange listener below then shows that page.
   const navigate = (next) => { if (tabFromHash() === next) setTab(next); else window.location.hash = "/" + next; };
@@ -364,10 +367,12 @@ function Portal() {
     <div className="shell">
       <IdleLogout />
       <NotificationToasts go={go} />
-      <aside>
+      <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); document.getElementById("content")?.focus(); }}>Skip to content</a>
+      <aside className={menuOpen ? "open" : ""}>
         <div className="brand">
           <div className="brand-logo"><img src={LOGO_SRC} alt={ORG_NAME} /></div>
           <small>{PORTAL_NAME}</small>
+          <button type="button" className="menu-toggle" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>{menuOpen ? "Close" : "Menu"}</button>
         </div>
         <nav>
           {groups.map(([label, items]) => {
@@ -392,13 +397,14 @@ function Portal() {
         </nav>
         <Credit light />
       </aside>
-      <main key={reload}>
+      <main key={reload} id="content" tabIndex={-1}>
         <header className="topbar">
           <div className="avatar">{initials(profile.full_name)}</div>
           <div className="me-text"><strong>{profile.full_name}</strong><small title={labelsFor(r)}>{labelsFor(r)}</small></div>
           <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
         </header>
         <ProjectBar page={current} />
+        <PageLinks page={current} pages={new Map(groups.flatMap(([, items]) => items))} onFollow={() => setFocus(null)} />
         <Suspense fallback={<div className="page-loading"><Spinner small /><span>Loading page</span></div>}>
         {NEEDS_PROJECT.includes(current) && !chosenProject && !(current === "frameworks" && chosenProgramme && chosenProgramme.id !== "none") ? <ChoosePrompt what={NEEDS_WHAT[current]} /> : <>
         {current === "attendance" && <Attendance profile={profile} approver={can.approveRequests(r)} reviewer={can.viewAllHours(r)} corrector={can.correctAttendance(r)} manager={can.manageAttendance(r)} />}

@@ -6,6 +6,9 @@ import { indicatorReport, dataReport, requisitionReport, riskReport, downloadXls
 import { downloadPptx, loadLogo } from "../lib/exportPptx.js";
 import { narrativeReport } from "../lib/narrative.js";
 import { secretariatReport } from "../lib/secretariat.js";
+import { loadNarrativeDraft, saveNarrativeDraft } from "../lib/narrativeDraft.js";
+import { COUNTRIES, annualReport, loadAnnualDraft, saveAnnualDraft } from "../lib/annualReport.js";
+import FocusAssign from "../components/reports/FocusAssign.jsx";
 import { downloadWord } from "../lib/narrativeDoc.js";
 import { donorReport, saveDonorDraft } from "../lib/donorReport.js";
 import { programmeReport, programmeScorecard } from "../lib/programmeReport.js";
@@ -23,6 +26,7 @@ const TYPES = {
   donor: { group: "project", icon: "donor", label: "Donor progress report", short: "The donor's report for one period, from approved data only.", needs: "Needs a project and period", about: "The donor's progress report for one reporting period, built from approved data only: each indicator against this period's target and the life-of-project target, the period's milestones and activities, and boxes for the narrative. Write in the boxes, press Save draft to keep your words, then download Word.", dates: "Period", needsProject: true, needsPeriod: true, build: donorReport },
   narrative: { group: "project", icon: "narrative", label: "Project narrative", short: "A written report on a whole project.", needs: "Needs a project", about: "A written report on the whole project: summary, progress against the results framework, workplan, data and evidence, risks and budget. It is drafted from the portal's data. Edit the text, then download Word or print to PDF.", dates: "Period", needsProject: true, build: narrativeReport },
   indicators: { group: "project", icon: "indicators", label: "Indicator progress", short: "How far each indicator is towards its target.", needs: "Any project or programme", about: "How far each indicator is towards its target, with how many approved values have evidence attached.", dates: "Reporting periods", build: indicatorReport },
+  annual: { group: "board", icon: "board", orgWide: true, build: annualReport, label: "Annual report", short: "The whole organisation, by focus area.", needs: "Needs a start and end date", about: "The organisation-wide annual report, laid out by the five focus areas." },
   secretariat: { group: "board", icon: "board", label: "Secretariat update", short: "The Executive Director's update to the Board.", needs: "All projects, for a period", about: "The Executive Director's update to the Board, laid out like the Secretariat update template: executive summary, programme dashboard (status by the board's milestone rule, budget spent against time elapsed), programme updates, risks, lessons and decisions requested. Drafted from the portal; the dates are the reporting period, and the Project bar should show All projects. Parts the portal does not hold are left as empty boxes for you to write.", dates: "Reporting period", build: secretariatReport },
   data: { group: "operations", icon: "data", label: "Data collection", short: "Submissions per form and their status.", needs: "Any project or programme", about: "How many submissions each form received and their status, with every submission and its answers.", dates: "Submitted", build: dataReport },
   risks: { group: "operations", icon: "risks", label: "Risks and learning", short: "The risk register, heat map and learning log.", needs: "Any project or programme", about: "The risk register as it stands today (owners, ratings, reviews, mitigation), a heat map, and the lessons and adaptive-management decisions in the learning log. The dates limit the learning entries only.", dates: "Learning entries", build: riskReport },
@@ -64,8 +68,8 @@ export default function Reports({ profile, canSeeCosts, go }) {
   const pick = (k) => { setType(k); setReport(null); setError(""); setSaved(null); };
   const chosen = projects.find((x) => x.id === f.projectId);
   const periodChoices = chosen ? listPeriods(chosen, periodMonthsFor(chosen, donors)) : [];
-  const showProgrammeSelect = programmes.length > 0 && !t.needsProject;
-  const showProjectSelect = !t.needsProgramme && type !== "scorecard";
+  const showProgrammeSelect = programmes.length > 0 && !t.needsProject && !t.orgWide;
+  const showProjectSelect = !t.needsProgramme && !t.orgWide && type !== "scorecard";
 
   // A report is not saved anywhere, so its signatures are kept under a key made from its type and filters: whoever generates
   // the same report (same type, project, period and dates) sees the signatures already given.
@@ -73,6 +77,7 @@ export default function Reports({ profile, canSeeCosts, go }) {
   // kind gets its own key; reports without a programme keep the key they always had, so earlier signatures still match.
   const reportKey = useMemo(() => {
     if (!report) return "";
+    if (t.orgWide) return [type, f.from, f.to, ...(f.country ? [f.country] : [])].join("|");
     const byProgramme = t.needsProgramme || (!f.projectId && programmeId);
     return [type, t.needsProgramme ? "" : f.projectId, f.period, f.formId, f.status, f.from, f.to, ...(byProgramme ? [programmeId] : [])].join("|");
   }, [report, type, t, f, programmeId]);
@@ -102,7 +107,7 @@ export default function Reports({ profile, canSeeCosts, go }) {
     if (!pendingOpen || (pendingOpen.projectId || "") !== (projectId || "")) return;
     if (pendingOpen.programmeId && pendingOpen.programmeId !== programmeId) return;
     setType(pendingOpen.type);
-    setF({ projectId: pendingOpen.projectId || "", formId: pendingOpen.formId || "", status: pendingOpen.status || "", from: pendingOpen.from || "", to: pendingOpen.to || "", period: pendingOpen.period || "" });
+    setF({ projectId: pendingOpen.projectId || "", formId: pendingOpen.formId || "", status: pendingOpen.status || "", from: pendingOpen.from || "", to: pendingOpen.to || "", period: pendingOpen.period || "", country: pendingOpen.country || "" });
     setReport(null); setPendingOpen(null); setAutoRun(true);
   }, [pendingOpen, projectId, programmeId]);
   useEffect(() => { if (autoRun) { setAutoRun(false); generate(); } }, [autoRun]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,7 +122,17 @@ export default function Reports({ profile, canSeeCosts, go }) {
       );
       setSaved(null);
       setReport({ ...r, at: new Date() });
-      if (r.kind === "narrative") setSections(r.sections);
+      if (type === "narrative") {
+        const scope = { projectId: own, from: f.from, to: f.to };
+        const d = await loadNarrativeDraft(scope, r.sections);
+        setReport({ ...r, at: new Date(), draftScope: scope });
+        setSections(d.sections);
+        if (d.savedAt) setSaved(`Your saved draft from ${new Date(d.savedAt).toLocaleString()} has been loaded.`);
+      } else if (type === "annual") {
+        const d = await loadAnnualDraft(f, r.sections);
+        setSections(d.sections);
+        if (d.savedAt) setSaved(`Your saved draft from ${new Date(d.savedAt).toLocaleString()} has been loaded.`);
+      } else if (r.kind === "narrative") setSections(r.sections);
     } catch (e) { setError(e.message || String(e)); }
     setBusy(false);
   }
@@ -134,6 +149,12 @@ export default function Reports({ profile, canSeeCosts, go }) {
     if (err) return setError(err);
     setReport({ ...report, donor: { ...report.donor, status } });
     setSaved(status === "final" ? "Marked as final. Your narrative is saved." : "Draft saved. Your narrative will be here next time you generate this report.");
+  }
+  async function saveNarrative() {
+    setError(""); setSaved(null);
+    const err = type === "annual" ? await saveAnnualDraft(f, report.sections, sections) : await saveNarrativeDraft(report.draftScope, report.sections, sections);
+    if (err) return setError(err);
+    setSaved("Draft saved.");
   }
   async function word() {
     setError("");
@@ -169,6 +190,7 @@ export default function Reports({ profile, canSeeCosts, go }) {
           <div><h2>{t.label}</h2><p>{t.about}</p></div>
         </div>
         <div className="report-filters rp-filters">
+          {type === "annual" && <label>Country<select value={f.country || ""} onChange={set("country")}><option value="">All countries</option>{COUNTRIES.map((c) => <option key={c}>{c}</option>)}</select></label>}
           {showProgrammeSelect && (
             <label>Programme
               <select value={programmeId} onChange={(e) => setProgrammeId(e.target.value)}>
@@ -241,6 +263,7 @@ export default function Reports({ profile, canSeeCosts, go }) {
             <div className="rp-toolbar-side">
               {type === "donor" && <button className="ghost" onClick={() => saveDraft("draft")} disabled={report.donor?.status === "final"} title={report.donor?.status === "final" ? "Marked final. Ask a framework editor to change it." : ""}>Save draft</button>}
               {type === "donor" && <button className="ghost" onClick={() => saveDraft("final")} disabled={report.donor?.status === "final"}>Mark as final</button>}
+              {(type === "narrative" || type === "annual") && <button className="ghost" onClick={saveNarrative}>Save draft</button>}
               <label className="inline"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />Include signature block</label>
             </div>
           </div>
@@ -251,6 +274,8 @@ export default function Reports({ profile, canSeeCosts, go }) {
               {saved && <p className="notice no-print">{saved}</p>}
             </>
           )}
+          {type === "annual" && report.assign && <FocusAssign items={report.assign} />}
+          {(type === "narrative" || type === "annual") && saved && <p className="notice no-print">{saved}</p>}
           {isNarr && type !== "donor" && <p className="notice no-print">This is a first draft written from the portal's data. Read it, correct it and add what only people can write (challenges, lessons learned) before you download it. Empty boxes are left out.</p>}
 
           <article className="print-area report rp-sheet">
@@ -268,7 +293,7 @@ export default function Reports({ profile, canSeeCosts, go }) {
               ? <NarrativeBody sections={sections} setSections={setSections} />
               : report.tables.map((tb) => <section className="rp-section" key={tb.name}><ReportTable t={tb} /></section>)}
             {report.note && <p className="report-note rp-note"><small>{report.note}</small></p>}
-            {sign && <ReportSignOff profile={profile} reportKey={reportKey} hash={hash} signs={signs} info={{ title: report.title, filters: { type, ...f, projectId: t.needsProgramme ? "" : f.projectId, programmeId: programmeId || "" } }} onChanged={reloadSigns} />}
+            {sign && <ReportSignOff profile={profile} reportKey={reportKey} hash={hash} signs={signs} info={{ title: report.title, filters: { type, ...f, projectId: t.needsProgramme || t.orgWide ? "" : f.projectId, programmeId: programmeId || "" } }} onChanged={reloadSigns} />}
           </article>
         </>
       )}

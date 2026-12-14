@@ -1,5 +1,10 @@
 # Changes in this version
 
+## Pages linked together, and a phone menu (no new SQL)
+- Every page now shows related pages under the Project bar. The M&E pages also show the steps from Frameworks to Reports. Only pages the person may open are listed (src/components/PageLinks.jsx).
+- On phones the menu folds behind a Menu button. The browser tab shows the page name, each new page starts at the top, and there is a "Skip to content" link.
+- Checked here: `vite build` and `npm test`. Not viewed in a browser.
+
 ## Reports page redesigned, and programme reports added (no new SQL; schema_v47 to v56 must already be run)
 - Reports is now a report library: nine reports in four groups (Programme, Project, Board, Operations), each a card that says what it needs. Choosing one shows a settings panel with only the filters it uses, then a document-style preview with a cover (logo, title, scope), headline figures, numbered sections and clean tables. Print and PDF are tidied to match.
 - New **Programme report** (one programme, written up and editable): summary, goal and programme outcomes, programme indicators rolled up from the projects (same figures as My programme), project status by the board's milestone rule, budget against time (only for people who see costs), highest open risks, lessons and decisions, the programme team, and blank boxes for challenges, lessons, priorities and decisions needed. Downloads as Word or Excel.
