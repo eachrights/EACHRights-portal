@@ -144,7 +144,10 @@ for (const rule of Object.keys(NOT_CHECKED)) if (!can[rule]) fail(`NOT_CHECKED l
 for (const f of sqlFiles) {
   const n = key(f)[0];
   if (n < 4) continue; // schema.sql and v2 use the old role names; v3 renames them
-  const t = stripComments(fs.readFileSync(f, "utf8"));
+  // programme_members.role is a place on a programme team (manager or officer), not a portal role, so leave it out.
+  const t = stripComments(fs.readFileSync(f, "utf8"))
+    .replace(/create table if not exists programme_members\s*\([\s\S]*?\);/gi, "")
+    .replace(/(from programme_members where[^;]*?)\brole\s*=\s*'(?:manager|officer)'/gi, "$1true");
   // single-role forms (my_role() in (...), role = '...') and the multi-role forms of schema_v39 (my_roles() && array[...], '...' = any(my_roles()))
   const forms = [
     ...t.matchAll(/(?:my_role\(\)|\brole)\s*(?:not\s+)?(?:in\s*\(([^)]*)\)|=\s*'([a-z_]+)')/gi),
