@@ -7,6 +7,7 @@ import ProjectImport from "./ProjectImport";
 import ProjectPlan from "./ProjectPlan";
 import ProjectBackupImport from "./ProjectBackupImport";
 import ProjectTeam from "../components/ProjectTeam.jsx";
+import CurrencySelect from "../components/CurrencySelect.jsx";
 import AccessInbox from "../components/AccessInbox.jsx";
 import { downloadBackup, downloadProjectWorkbook } from "../lib/projectBundle";
 
@@ -15,10 +16,10 @@ const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionD
 const STATUS = { planning: "Planning", active: "Active", on_hold: "On hold", closed: "Closed" };
 const FREQ = { "": "Not set", monthly: "Monthly", quarterly: "Quarterly", biannual: "Every 6 months", annual: "Annual" };
 const TEXT = ["code", "name", "donor", "grant_number", "summary", "currency", "country", "region", "sites", "theme", "target_group", "partners"];
-const EMPTY = { code: "", name: "", donor: "", grant_number: "", start_date: "", end_date: "", status: "active", manager_id: "", assistant_id: "", summary: "",
-  budget: "", currency: "KES", country: "Kenya", region: "", sites: "", theme: "", target_group: "", partners: "", reporting_frequency: "", next_report_due: "" };
+const EMPTY = { code: "", name: "", donor: "", grant_number: "", start_date: "", end_date: "", status: "active", programme_id: "", manager_id: "", assistant_id: "", summary: "",
+  budget: "", currency: "USD", country: "Kenya", region: "", sites: "", theme: "", target_group: "", partners: "", reporting_frequency: "", next_report_due: "" };
 
-function ProjectForm({ initial, people, members = [], donors = [], onSave, onCancel, busy }) {
+function ProjectForm({ initial, people, members = [], donors = [], programmes = null, onSave, onCancel, busy }) {
   const [team, setTeam] = useState(members);
   const toggle = (id) => setTeam((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
   const [f, setF] = useState({ ...EMPTY, ...Object.fromEntries(Object.entries(initial || {}).filter(([k]) => k in EMPTY).map(([k, v]) => [k, v ?? ""])) });
@@ -32,11 +33,23 @@ function ProjectForm({ initial, people, members = [], donors = [], onSave, onCan
         <label>Donor or funder<input value={f.donor} onChange={set("donor")} list="donor-names" /></label>
         <datalist id="donor-names">{donors.map((x) => <option key={x.id} value={x.name} />)}</datalist>
         <label>Grant or award number<input value={f.grant_number} onChange={set("grant_number")} /></label>
+        <label>Donor currency <small>(the currency the donor's budget is in)</small>
+          <CurrencySelect value={f.currency} onChange={(v) => setF({ ...f, currency: v })} aria-label="Donor currency" />
+          {initial?.currency && f.currency && f.currency !== initial.currency && <small className="error">Changing the currency changes how this project's existing requisitions and budget are counted.</small>}
+        </label>
         <label>Start date<input type="date" value={f.start_date} onChange={set("start_date")} /></label>
         <label>End date<input type="date" value={f.end_date} onChange={set("end_date")} /></label>
         <label>Status
           <select value={f.status} onChange={set("status")}>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         </label>
+        {programmes && (
+          <label>Programme
+            <select value={f.programme_id} onChange={set("programme_id")}>
+              <option value="">Not assigned</option>
+              {programmes.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </label>
+        )}
         <label>Assigned to (project manager)
           <select value={f.manager_id} onChange={set("manager_id")}>
             <option value="">Not assigned</option>
@@ -62,7 +75,7 @@ function ProjectForm({ initial, people, members = [], donors = [], onSave, onCan
               );
             })}
           </div>
-          <small>IT and the executive director can always see every project for oversight.</small>
+          <small>IT and the executive director can always see every project for oversight, and the lead of the project's programme can see it too.</small>
         </fieldset>
         <label className="wide">Summary (two or three lines on what the project does)
           <textarea rows={3} value={f.summary} onChange={set("summary")} />
@@ -73,7 +86,6 @@ function ProjectForm({ initial, people, members = [], donors = [], onSave, onCan
         <summary><strong>More details</strong> <small>budget, location, theme, partners, reporting</small></summary>
         <div className="grid" style={{ marginTop: ".75rem" }}>
           <label>Budget<input type="number" min="0" value={f.budget} onChange={set("budget")} /></label>
-          <label>Currency<input value={f.currency} onChange={set("currency")} /></label>
           <label>Country<input value={f.country} onChange={set("country")} /></label>
           <label>County or region<input value={f.region} onChange={set("region")} /></label>
           <label className="wide">Sites or locations<input value={f.sites} onChange={set("sites")} placeholder="Separate with commas" /></label>
@@ -113,11 +125,13 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
     setBusy(true); setNote(null);
     const payload = {
       ...Object.fromEntries(TEXT.map((k) => [k, f[k].trim() || null])),
-      code: f.code.trim(), name: f.name.trim(), currency: f.currency.trim() || "KES",
+      code: f.code.trim(), name: f.name.trim(), currency: f.currency.trim() || "USD",
       start_date: f.start_date || null, end_date: f.end_date || null, next_report_due: f.next_report_due || null,
       status: f.status, manager_id: f.manager_id || null, assistant_id: f.assistant_id || null, reporting_frequency: f.reporting_frequency || null,
       budget: f.budget === "" ? null : Number(f.budget),
       donor_id: (d?.donors || []).find((x) => x.name.toLowerCase() === f.donor.trim().toLowerCase())?.id || null,
+      // Only sent once schema_v47.sql has been run, so saving a project keeps working before that.
+      ...(d?.programmesOk ? { programme_id: f.programme_id || null } : {}),
     };
     const q = form === "edit"
       ? supabase.from("projects").update(payload).eq("id", sel).select().single()
@@ -167,7 +181,7 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
 
   useEffect(() => {
     (async () => {
-      const [p, i, v, n, t, e, a, pe, dn] = await Promise.all([
+      const [p, i, v, n, t, e, a, pe, dn, pg] = await Promise.all([
         supabase.from("projects").select("*").order("code"),
         supabase.from("indicators").select("*"),
         supabase.from("indicator_values").select("*").eq("status", "approved").order("period"),
@@ -175,12 +189,13 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
         canSeeCosts ? supabase.from("travel_requests").select("project_id, est_cost").eq("status", "approved") : { data: [] },
         canSeeCosts ? supabase.from("expense_claims").select("project_id, amount").eq("status", "approved") : { data: [] },
         canSeeCosts ? supabase.from("attendance").select("project_id, clock_in, clock_out").not("clock_out", "is", null) : { data: [] },
-        supabase.from("profiles").select("id, full_name").order("full_name"),
+        supabase.from("profiles").select("id, full_name, roles").order("full_name"),
         supabase.from("donors").select("id, name").order("name"),
+        supabase.from("programmes").select("*").order("sort_order").order("name"),
       ]);
       const cur = {};
       (i.data || []).forEach((x) => { cur[x.id] = currentValue(x, v.data || []); });
-      setD({ donors: dn.data || [], people: pe.data || [], projects: p.data || [], inds: i.data || [], cur, nodes: n.data || [], t: t.data || [], e: e.data || [], a: a.data || [] });
+      setD({ programmes: pg.data || [], programmesOk: !pg.error, donors: dn.data || [], people: pe.data || [], projects: p.data || [], inds: i.data || [], cur, nodes: n.data || [], t: t.data || [], e: e.data || [], a: a.data || [] });
     })();
   }, [canSeeCosts, tick]);
 
@@ -197,6 +212,7 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
       achievement: anyScored ? Math.round(pcts.reduce((s, x) => s + x, 0) / pcts.length) : null,
     };
   };
+  const programmeName = (p) => d.programmes.find((x) => x.id === p?.programme_id)?.name || "";
   const project = d.projects.find((p) => p.id === sel);
   const s = project && stats(project.id);
   const sum = (list, f) => list.filter((r) => r.project_id === sel).reduce((x, r) => x + f(r), 0);
@@ -221,19 +237,19 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
           onDone={(id, c) => { setRestoring(false); setSel(id); setTick((t) => t + 1); setNote({ type: "ok", text: `Imported ${c.nodes} framework items, ${c.indicators} indicators (${c.values} values), ${c.workplan} workplan items, ${c.budget} budget lines and ${c.milestones} milestones.` }); }} />
       )}
       {note && <p className={note.type === "ok" ? "notice" : "error"}>{note.text}</p>}
-      {form === "new" && <ProjectForm people={d.people} donors={d.donors} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
+      {form === "new" && <ProjectForm people={d.people} donors={d.donors} programmes={d.programmesOk ? d.programmes : null} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
       {d.projects.length === 0 && !form && <p className="empty">{canCreate ? "No projects yet. Click New project to add the first one." : "No projects yet. Ask the executive director to add one."}</p>}
       {d.projects.length > 0 && (
-        <table>
-          <thead><tr><th>Code</th><th>Name</th><th>Donor</th><th>Status</th><th>Framework items</th><th>Indicators</th><th>Achievement</th></tr></thead>
+        <table className="list-table">
+          <thead><tr><th>Code</th><th>Name</th><th>Programme</th><th>Donor</th><th>Status</th><th>Framework items</th><th>Indicators</th><th>Achievement</th></tr></thead>
           <tbody>
             {d.projects.map((p) => {
               const st = stats(p.id);
               return (
                 <tr key={p.id} className={"click" + (sel === p.id ? " sel" : "")} onClick={() => { setSel(p.id); setProjectId(p.id); setForm(null); }}>
-                  <td>{p.code}</td><td>{p.name}</td><td>{p.donor}</td><td><span className="tag">{STATUS[p.status] || p.status}</span></td>
+                  <td><strong>{p.code}</strong></td><td>{p.name}</td><td>{programmeName(p)}</td><td>{p.donor}</td><td><span className={"tag " + (p.status === "active" ? "ok" : p.status === "on_hold" ? "warn" : p.status === "closed" ? "closed" : "")}>{STATUS[p.status] || p.status}</span></td>
                   <td>{st.nodes.length}</td><td>{st.inds.length}</td>
-                  <td>{st.achievement == null ? "No data" : st.achievement + "%"}</td>
+                  <td>{st.achievement == null ? <small className="muted">No data</small> : <><b>{st.achievement}%</b><div className="bar mini"><div style={{ width: Math.min(100, st.achievement) + "%" }} /></div></>}</td>
                 </tr>
               );
             })}
@@ -245,11 +261,12 @@ export default function Projects({ canSeeCosts, canCreate, canDelete, canImport,
         <div className="card detail">
           <h2>{project.code}: {project.name}</h2>
           {canCreate && form !== "edit" && <p className="row"><button className="ghost" onClick={() => { setForm("edit"); setNote(null); }}>Edit details</button>{canDelete && <button className="danger" disabled={busy} onClick={() => deleteProject(project)}>Delete project</button>}</p>}
-          {form === "edit" && <ProjectForm initial={project} members={memberRows.filter((m) => m.project_id === project.id).map((m) => m.user_id)} people={d.people} donors={d.donors} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
+          {form === "edit" && <ProjectForm initial={project} members={memberRows.filter((m) => m.project_id === project.id).map((m) => m.user_id)} people={d.people} donors={d.donors} programmes={d.programmesOk ? d.programmes : null} onSave={saveProject} onCancel={() => setForm(null)} busy={busy} />}
           {project.summary && <p>{project.summary}</p>}
           <dl className="facts">
             {[
               ["Donor", [project.donor, project.grant_number && `grant ${project.grant_number}`].filter(Boolean).join(", ")],
+              ["Programme", programmeName(project)],
               ["Status", STATUS[project.status]],
               ["Manager", d.people.find((x) => x.id === project.manager_id)?.full_name],
               ["Assistant", d.people.find((x) => x.id === project.assistant_id)?.full_name],

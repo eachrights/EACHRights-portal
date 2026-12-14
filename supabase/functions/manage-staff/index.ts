@@ -22,7 +22,13 @@ Deno.serve(async (req) => {
   if (!user) return json({ error: "Not signed in" }, 401);
   const { data: me } = await admin.from("profiles").select("role, roles, can_assign_roles").eq("id", user.id).single();
   const myRoles: string[] = Array.isArray(me?.roles) && me.roles.length ? me.roles : me?.role ? [me.role] : [];
-  if (!(myRoles.some((r) => ["it_admin", "executive_director"].includes(r)) || me?.can_assign_roles)) {
+  // Which roles may assign roles is the "assignRoles" permission in the table role_permissions (schema_v53.sql), which IT and the executive
+  // director edit on the Admin page. If the table cannot be read (the migration has not been run), fall back to IT and the executive director.
+  const { data: grants, error: grantsError } = await admin.from("role_permissions").select("role").eq("permission", "assignRoles");
+  const assigners: string[] = grantsError ? ["it_admin", "executive_director"] : (grants ?? []).map((g: { role: string }) => g.role);
+  // Extra permissions given to this person alone (schema_v55.sql) count as well.
+  const { data: mine } = await admin.from("person_permissions").select("permission").eq("user_id", user.id).eq("permission", "assignRoles");
+  if (!(myRoles.some((r) => assigners.includes(r)) || me?.can_assign_roles || (mine ?? []).length > 0)) {
     return json({ error: "You have not been given the power to manage staff. Ask IT or the executive director." }, 403);
   }
 

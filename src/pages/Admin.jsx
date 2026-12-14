@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { removeRow } from "../lib/crud";
+import RoleMatrix from "../components/RoleMatrix.jsx";
+import PersonPermissions from "../components/PersonPermissions.jsx";
+import { loadAllExtras } from "../lib/permissions";
 
 import { ROLES, ROLE_LABELS, BASE_FUNCTIONS, FUNCTION_RULES, functionsFor, can, rolesOf, hasAnyRole, labelsFor } from "../roles";
 
@@ -63,7 +66,7 @@ function initials(name, email) {
   return ((parts[0]?.[0] || "?") + (parts.length > 1 ? parts[1][0] : "")).toUpperCase();
 }
 
-function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, open, onToggle, managing, onManage }) {
+function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, open, onToggle, managing, onManage, extrasLive, canManageRoles }) {
   const [name, setName] = useState(p.full_name || "");
   const [fnsOpen, setFnsOpen] = useState(false);
   const held = rolesOf(p);
@@ -116,7 +119,7 @@ function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, ope
         </td>
         <td>
           <div className="role-chips">{held.map((r, i) => <span key={r} className={"tag" + (i === 0 && held.length > 1 ? " main-role" : "")} title={i === 0 && held.length > 1 ? "Main role" : undefined}>{ROLE_LABELS[r] || r}</span>)}</div>
-          {!isMe && !locked && <button type="button" className="link-btn" onClick={() => { setDraft(held); setEditingRoles(!editingRoles); }} aria-expanded={editingRoles}>{editingRoles ? "Close" : "Change roles"}</button>}
+          {!isMe && !locked && <button type="button" className="link-btn" onClick={() => { setDraft(held); setEditingRoles(!editingRoles); }} aria-expanded={editingRoles}>{editingRoles ? "Close" : "Profile"}</button>}
           {isMe && <small title="You can't change your own roles">Your own roles are fixed</small>}
           {locked && <small>Only IT can change an IT admin's roles</small>}
         </td>
@@ -153,8 +156,9 @@ function StaffRow({ p, isMe, assignable, locked, onDone, projects, memberOf, ope
           <RolePicker value={draft} onChange={setDraft} options={assignable} />
           <div className="row-actions" style={{ marginTop: ".5rem" }}>
             <button onClick={saveRoles} disabled={!draft.length || (draft.length === held.length && draft.every((r) => held.includes(r)))}>Save roles</button>
-            <button className="ghost" onClick={() => setEditingRoles(false)}>Cancel</button>
+            <button className="ghost" onClick={() => setEditingRoles(false)}>Close</button>
           </div>
+          <PersonPermissions person={p} live={extrasLive} canEdit={canManageRoles} onDone={onDone} />
         </td></tr>
       )}
       {fnsOpen && fnCount > 0 && (
@@ -267,9 +271,12 @@ function ProjectRow({ p, onDone }) {
   );
 }
 
-export default function Admin({ me, isAdmin }) {
-  const assignable = isAdmin ? ROLES : ROLES.filter((r) => r !== "it_admin");
-  const [tab, setTab] = useState("staff");
+// canInvite: may invite staff and change roles. canManageRoles: may edit what each role can do (the matrix). Either one opens this page.
+// onPermissionsChanged: reloads the permission table after an edit so every screen sees it.
+export default function Admin({ me, isAdmin, canInvite = true, canManageRoles = false, onPermissionsChanged = () => {} }) {
+  const isIT = hasAnyRole(rolesOf(me), "it_admin");   // only the IT admin role itself may grant or manage the IT admin role
+  const assignable = isIT ? ROLES : ROLES.filter((r) => r !== "it_admin");
+  const [tab, setTab] = useState(canInvite ? "staff" : "roles");
   const [people, setPeople] = useState([]);
   const [projects, setProjects] = useState([]);
   const blankInvite = { email: "", full_name: "", roles: ["project_officer"], project_ids: [], temp_password: "" };
@@ -281,14 +288,19 @@ export default function Admin({ me, isAdmin }) {
   const [proj, setProj] = useState({ code: "", name: "", donor: "" });
   const [note, setNote] = useState(null);
   const [q, setQ] = useState("");
+  const [extrasLive, setExtrasLive] = useState(false);   // false until schema_v55.sql has been run
 
   async function load() {
-    const [a, b, c] = await Promise.all([
+    const [a, b, c, extras] = await Promise.all([
       supabase.from("profiles").select("*").order("full_name"),
       supabase.from("projects").select("*").order("code"),
       supabase.from("project_members").select("project_id, user_id"),
+      loadAllExtras(),
     ]);
-    setPeople(a.data || []); setProjects(b.data || []); setMembers(c.data || []);
+    // Each person carries the extra permissions given to them alone, so every rule asked about their roles counts them.
+    setPeople((a.data || []).map((p) => ({ ...p, extra_permissions: extras.byPerson[p.id] || [] })));
+    setExtrasLive(extras.live);
+    setProjects(b.data || []); setMembers(c.data || []);
   }
   useEffect(() => { load(); }, []);
   const done = (n) => { setNote(n); load(); };
@@ -326,13 +338,15 @@ export default function Admin({ me, isAdmin }) {
     <section>
       <h1>Admin</h1>
       <div className="tabs">
-        {[["staff", "Staff and roles"], ["projects", "Projects"]].filter(([id]) => isAdmin || id === "staff").map(([id, label]) => (
+        {[["staff", "Staff and roles"], ["roles", "Roles and permissions"], ["projects", "Projects"]].filter(([id]) => (id === "staff" ? canInvite : id === "roles" ? canManageRoles : isAdmin)).map(([id, label]) => (
           <button key={id} className={tab === id ? "on" : ""} onClick={() => { setTab(id); setNote(null); }}>{label}</button>
         ))}
       </div>
       {note && <p className={note.type === "ok" ? "notice" : "error"}>{note.text}</p>}
 
-      {tab === "staff" && (
+      {tab === "roles" && canManageRoles && <RoleMatrix isIT={isIT} onChanged={onPermissionsChanged} />}
+
+      {tab === "staff" && canInvite && (
         <>
           <div className="card grid">
             <label>Work email<input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></label>
@@ -376,8 +390,8 @@ export default function Admin({ me, isAdmin }) {
             <div className="scroll">
           <table className="staff-table">
             <thead><tr><th>Person</th><th>Role</th><th>Access</th><th>Can assign roles</th><th>Can create projects</th><th>Projects</th><th></th></tr></thead>
-            <tbody>{shown.map((p) => <StaffRow key={p.id + p.full_name + rolesOf(p).join("+") + !!p.can_assign_roles + !!p.can_create_projects + p.email + p.active} p={p} isMe={p.id === me.id} assignable={assignable} locked={!isAdmin && hasAnyRole(rolesOf(p), "it_admin")} onDone={done}
-              projects={projects} memberOf={new Set(members.filter((m) => m.user_id === p.id).map((m) => m.project_id))} open={openId === p.id} onToggle={() => setOpenId(openId === p.id ? null : p.id)} managing={manageId === p.id} onManage={() => setManageId(manageId === p.id ? null : p.id)} />)}</tbody>
+            <tbody>{shown.map((p) => <StaffRow key={p.id + p.full_name + rolesOf(p).join("+") + !!p.can_assign_roles + !!p.can_create_projects + p.email + p.active} p={p} isMe={p.id === me.id} assignable={assignable} locked={!isIT && hasAnyRole(rolesOf(p), "it_admin")} onDone={done}
+              projects={projects} memberOf={new Set(members.filter((m) => m.user_id === p.id).map((m) => m.project_id))} open={openId === p.id} onToggle={() => setOpenId(openId === p.id ? null : p.id)} managing={manageId === p.id} onManage={() => setManageId(manageId === p.id ? null : p.id)} extrasLive={extrasLive} canManageRoles={canManageRoles} />)}</tbody>
           </table>
               {shown.length === 0 && <p className="staff-empty">No one matches "{q}".</p>}
             </div>

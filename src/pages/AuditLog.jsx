@@ -1,13 +1,33 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { useProject } from "../lib/projectContext.jsx";
+import { ROLE_LABELS, PERMISSIONS } from "../roles";
 
-const TABLES = { projects: "Projects", project_members: "Project team", project_access_requests: "Access requests", framework_nodes: "Framework items", indicators: "Indicators", indicator_values: "Indicator values", forms: "Forms", form_submissions: "Form submissions", requisitions: "Requisitions", staff_accounts: "Staff accounts", evidence_files: "Evidence files", beneficiaries: "Register: people", beneficiary_projects: "Register: project links", beneficiary_consents: "Register: consents", cases: "Register: cases", referrals: "Register: referrals", complaints: "Complaints", complaint_events: "Complaint history", risks: "Risks", risk_events: "Risk history", learning_log: "Learning log" };
+const TABLES = { projects: "Projects", project_members: "Project team", project_access_requests: "Access requests", framework_nodes: "Framework items", indicators: "Indicators", indicator_values: "Indicator values", forms: "Forms", form_submissions: "Form submissions", requisitions: "Requisitions", staff_accounts: "Staff accounts", evidence_files: "Evidence files", beneficiaries: "Register: people", beneficiary_projects: "Register: project links", beneficiary_consents: "Register: consents", cases: "Register: cases", referrals: "Register: referrals", complaints: "Complaints", complaint_events: "Complaint history", risks: "Risks", risk_events: "Risk history", learning_log: "Learning log", role_permissions: "Role permissions", app_roles: "Roles", person_permissions: "Extra permissions" };
 const PAGE = 100;
 const short = (v) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s == null ? "empty" : s.length > 80 ? s.slice(0, 80) + "…" : s; };
 const HIDDEN = new Set(["updated_at"]);
 
+const PERMISSION_LABELS = Object.fromEntries(PERMISSIONS.map(([key, label]) => [key, label]));
+
 function summary(row, people = {}, projects = {}) {
+  if (row.table_name === "person_permissions") {
+    const d = row.action === "delete" ? row.old_data : row.new_data;
+    return d ? `${people[d.user_id] || "Someone"}: ${PERMISSION_LABELS[d.permission] || d.permission} — ${row.action === "delete" ? "extra permission removed" : "extra permission given"}` : "";
+  }
+  if (row.table_name === "app_roles") {
+    const d = row.action === "delete" ? row.old_data : row.new_data, o = row.old_data || {};
+    if (!d) return "";
+    if (row.action === "insert") return `Role created: ${d.label}`;
+    if (o.archived !== d.archived) return `${d.label}: ${d.archived ? "archived" : "restored"}`;
+    if (o.label !== d.label) return `Role renamed: ${o.label} → ${d.label}`;
+    return d.label;
+  }
+  if (row.table_name === "role_permissions") {
+    // One row per role and permission: adding the row grants the permission, deleting it removes it.
+    const d = row.action === "delete" ? row.old_data : row.new_data;
+    return d ? `${ROLE_LABELS[d.role] || d.role}: ${PERMISSION_LABELS[d.permission] || d.permission} — ${row.action === "delete" ? "removed" : "granted"}` : "";
+  }
   if (row.table_name === "project_members") {
     const d = row.action === "delete" ? row.old_data : row.new_data;
     return d ? `${people[d.user_id] || String(d.user_id).slice(0, 8)} ${row.action === "delete" ? "removed from" : "assigned to"} ${projects[d.project_id] || String(d.project_id).slice(0, 8)}` : "";

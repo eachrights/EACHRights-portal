@@ -15,13 +15,13 @@
 - *Finance:* Requisitions to approve (Finance and executive director only).
 - *Administration:* Admin (staff, roles, project access), Audit log.
 
-**Roles.** Project manager, project officer, communications, executive director, M&E officer, M&E manager, IT admin, finance. Who can do what is written in three places that must agree: `src/roles.js`, the SQL helper functions, and the invite function. `npm run check:roles` compares them and runs before every build.
+**Roles.** Project manager, project officer, communications, executive director, M&E officer, M&E manager, IT admin, finance. Who can do what is a table in the database (`role_permissions`), edited by IT and the executive director on Admin > Roles and permissions; the starting content is `DEFAULT_GRANTS` in `src/roles.js`, which `npm run check:roles` compares with the migration, the SQL helper functions and the edge functions before every build. New roles are created there too (`schema_v54.sql`). Each person's profile (Admin > Staff and roles) can also give them extra permissions that no role of theirs gives (`schema_v55.sql`).
 
 **Where the rules are enforced.** In the database, not the screens. Row Level Security and SQL functions decide; the React code only hides buttons that would be refused. The two rule sets people ask about most:
 - *Requisition approval order* (`decide_requisition()`, schema_v25): Finance clears first, then the executive director gives final approval. Nobody decides their own requisition, a rejection needs a reason, and each rejection records the stage. Currency and the budget check came later (v36, v37).
 - *Data review and period locks* (schema_v31): indicator values and form submissions are approved, returned (comment required) or rejected. The M&E manager or executive director signs off a reporting period, which is refused while anything in it is still waiting; once locked, nothing in it can be added, changed, moved or deleted until the executive director or IT unlocks it with a reason.
 
-**Database.** `supabase/schema.sql` then `schema_v2.sql` to `schema_v38.sql`, run once each in order (list in `DEPLOYMENT.md`). The latest is v38 (passwords the database forces people to change). Never edit a migration that has already been run; add a new `schema_vNN.sql`.
+**Database.** `supabase/schema.sql` then `schema_v2.sql` to `schema_v55.sql`, run once each in order (list in `DEPLOYMENT.md`). The latest is v55 (extra permissions for one person). Never edit a migration that has already been run; add a new `schema_vNN.sql`.
 
 **Edge functions.** `invite-staff` and `manage-staff` are needed to add and manage staff. `google-sync`, `google-oauth-callback` and `send-notification-emails` are optional (Google Calendar, email reminders).
 
@@ -61,7 +61,7 @@ Security note: access rules live in Row Level Security policies in schema.sql, n
 
 ## Roles (schema_v3.sql)
 Run `supabase/schema_v3.sql` after v2, then redeploy the `invite-staff` function (its role list changed).
-Role permissions are defined in `src/roles.js` (interface) and in the helper functions in `schema_v3.sql` (database). Keep them in step.
+Role permissions live in the table `role_permissions` (`schema_v53.sql`); the screens load it at sign-in and the database helper functions read it. `src/roles.js` holds the starting rules. See "Changing roles or permissions" in `DEPLOYMENT.md`.
 
 ## Frameworks (schema_v4.sql)
 Run `supabase/schema_v4.sql` after v3. Adds goal > outcome > output > activity trees per project (renamed to Results in schema_v12.sql).
@@ -302,3 +302,19 @@ Run `supabase/schema_v34.sql` after v33. No new packages. Menu: **My work > Comp
 - **Summary tab:** counts and timings only (received, open, overdue, acknowledged and resolved on time, average days to resolve, satisfaction, by type, category, channel, status and sex), never complaint text.
 - The Audit log records that fields changed, not their content. Complaints are never deleted; close them instead.
 - Not included yet: a public form or hotline intake without sign-in, emails or in-app reminders for overdue cases, and linking a complaint to a person in the beneficiary register (left out on purpose to keep confidential cases separate).
+
+
+## Signatures and stamps (schema_v44.sql)
+- `user_signatures` holds each person's saved signature; `stamps` holds the official stamps and the roles allowed to use each; `sign_offs` is the permanent record of every signature (who, role, when, which image and stamp, and for reports a fingerprint of the figures). Images are in the private `signatures` bucket.
+- Nobody writes to `sign_offs` directly. `record_sign_off()` checks that the caller made the decision (leave and travel: `approver_id`; requisitions: `finance_id` or `approver_id`), that the image is in their own folder, that a saved signature really is theirs, and that the stamp is active and allowed for their role. `withdraw_report_sign_off()` lets the signer take back a report signature; the other kinds are permanent.
+- Screens: `pages/Signatures.jsx` (my signature, stamps), `components/SignDialog.jsx` (the dialog used when approving), `components/SignaturePad.jsx` (drawing), `components/ReportSignOff.jsx` (report block), `lib/signatures.js` (all database and storage calls).
+- To sign somewhere new, call `recordSignOff({ type, id, step, method, path, stampId })` after the decision is saved, and add the new type and step to the checks in `record_sign_off()` and the `sign_offs_step_check` constraint in a new migration.
+
+
+## Report sign-off order (schema_v45.sql)
+- A report's three boxes (Prepared by, Reviewed by, Approved by) are signed in that order. `record_sign_off()` refuses a later box until the one before it is signed, and refuses a person whose role is not allowed for that box. Who may sign each box is in the `report_sign_rules` table (empty list = any staff member). To change it: `update report_sign_rules set roles = array['executive_director','me_manager'] where step = 'approved';`
+- Starting rules: anyone prepares, the project manager or M&E manager reviews, the executive director approves. A person can still sign only one box on a report.
+- Hand-over: each signature sends an in-app notification (and the usual email) to the people who may sign the next box; the final approval tells the preparer and the reviewer. The Reports page shows a "Waiting for you" card (`reports_waiting_for_me()`); opening an item generates the same report again from the filters kept in `report_flows`.
+- Figures changed after signing: any viewer's screen calls `flag_report_changed()`, which sends the report back to the preparer (card and notification). When the preparer signs again, every signature given on the old figures is cleared and its signer is told. Nothing is deleted before that.
+- A signature can be withdrawn only from the last box back. Reports signed before this step keep their signatures; only new signatures follow the new rules.
+- Screen logic is in `src/lib/reportFlow.js` (tested in `tests/reportFlow.test.mjs`); the database rules are tested in `tests/reportSignOff.test.mjs`.

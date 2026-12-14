@@ -23,7 +23,13 @@ Deno.serve(async (req) => {
   const { data: me } = await admin.from("profiles").select("role, roles, can_assign_roles").eq("id", user.id).single();
   const myRoles: string[] = Array.isArray(me?.roles) && me.roles.length ? me.roles : me?.role ? [me.role] : [];
   // IT and the executive director always may; anyone else only if they were given the power to assign roles
-  if (!(myRoles.some((r) => ["it_admin", "executive_director"].includes(r)) || me?.can_assign_roles)) {
+  // Which roles may assign roles is the "assignRoles" permission in the table role_permissions (schema_v53.sql), which IT and the executive
+  // director edit on the Admin page. If the table cannot be read (the migration has not been run), fall back to IT and the executive director.
+  const { data: grants, error: grantsError } = await admin.from("role_permissions").select("role").eq("permission", "assignRoles");
+  const assigners: string[] = grantsError ? ["it_admin", "executive_director"] : (grants ?? []).map((g: { role: string }) => g.role);
+  // Extra permissions given to this person alone (schema_v55.sql) count as well.
+  const { data: mine } = await admin.from("person_permissions").select("permission").eq("user_id", user.id).eq("permission", "assignRoles");
+  if (!(myRoles.some((r) => assigners.includes(r)) || me?.can_assign_roles || (mine ?? []).length > 0)) {
     return json({ error: "You have not been given the power to invite staff or assign roles. Ask IT or the executive director." }, 403);
   }
 
@@ -31,7 +37,11 @@ Deno.serve(async (req) => {
   // A person can hold several roles. `roles` is the list; `role` (single) is still accepted from older screens.
   const requested: string[] = Array.isArray(rolesIn) && rolesIn.length ? rolesIn : [role ?? "project_officer"];
   const roles = [...new Set(requested)];   // no duplicates; the first one is the main role
-  const valid = ["project_manager","project_officer","communications","executive_director","me_officer","me_manager","it_admin","finance"];
+  // The roles that exist: the table app_roles (schema_v54.sql, where IT and the executive director create roles), minus archived ones.
+  // If it cannot be read (the migration has not been run) only the nine built-in roles are accepted.
+  const builtIn = ["project_manager","programme_manager","project_officer","communications","executive_director","me_officer","me_manager","it_admin","finance"];
+  const { data: roleRows, error: rolesError } = await admin.from("app_roles").select("key").eq("archived", false);
+  const valid: string[] = rolesError ? builtIn : (roleRows ?? []).map((r: { key: string }) => r.key);
   if (!email || !roles.length || !roles.every((r) => valid.includes(r))) {
     return json({ error: "Valid email and at least one role required" }, 400);
   }

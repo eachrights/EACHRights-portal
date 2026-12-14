@@ -20,6 +20,9 @@ const day = (iso) => (iso ? String(iso).slice(0, 10) : "");
 const dayEnd = (d) => `${d}T23:59:59`;
 const range = (f) => (f.from || f.to ? `${f.from || "the start"} to ${f.to || "today"}` : "All dates");
 const projectName = (projects, id) => { const p = (projects || []).find((x) => x.id === id); return p ? `${p.code || ""} ${p.name}`.trim() : ""; };
+// Limit a query to one project, or to the projects of the programme chosen in the bar (f.projectIds). No programme means no limit.
+const inScope = (q, f, col = "project_id") => (f.projectId ? q.eq(col, f.projectId) : f.projectIds ? q.in(col, f.projectIds) : q);
+const scopeLabel = (projects, f) => (f.projectId ? projectName(projects, f.projectId) : f.programmeName ? `All projects in ${f.programmeName}` : "All projects");
 const byCode = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true });
 
 // The database returns at most 1000 rows per request, so read in pages.
@@ -37,12 +40,12 @@ export async function fetchAll(make) {
 
 // ---- 1. Indicator progress -------------------------------------------------------------------------------
 export async function indicatorReport(f, { projects }) {
-  const projs = (projects || []).filter((p) => !f.projectId || p.id === f.projectId);
+  const projs = (projects || []).filter((p) => (f.projectId ? p.id === f.projectId : !f.projectIds || f.projectIds.includes(p.id)));
   const byProject = new Map(projs.map((p) => [p.id, p]));
 
   const indicators = (await fetchAll(() => {
     let q = supabase.from("indicators").select("id, project_id, code, name, unit, baseline, target, aggregation").order("id");
-    if (f.projectId) q = q.eq("project_id", f.projectId);
+    q = inScope(q, f);
     return q;
   })).filter((i) => byProject.has(i.project_id));
   const ids = new Set(indicators.map((i) => i.id));
@@ -96,7 +99,7 @@ export async function indicatorReport(f, { projects }) {
   return {
     deck: deckProjects,
     title: "Indicator progress report",
-    filters: [["Project", f.projectId ? projectName(projects, f.projectId) : "All projects"], ["Reporting periods", range(f)]],
+    filters: [["Project", scopeLabel(projects, f)], ["Reporting periods", range(f)]],
     note: "Achieved follows each indicator's \"counts as\" rule (running total, latest value or average) and uses approved values only. On track is 75% or more of the target, at risk 40 to 74%, behind under 40%. \"With evidence\" counts approved values that have at least one file attached.",
     kpis: [
       { label: "Indicators", value: scored.length },
@@ -128,7 +131,7 @@ export async function dataReport(f, { projects }) {
   const forms = (await fetchAll(() => {
     let q = supabase.from("forms").select("id, title, project_id, fields").order("id");
     if (f.formId) q = q.eq("id", f.formId);
-    if (f.projectId) q = q.eq("project_id", f.projectId);
+    q = inScope(q, f);
     return q;
   }));
   const formById = new Map(forms.map((x) => [x.id, x]));
@@ -136,7 +139,7 @@ export async function dataReport(f, { projects }) {
   const subs = (await fetchAll(() => {
     let q = supabase.from("form_submissions").select("id, form_id, project_id, submitted_by, answers, status, created_at").order("id");
     if (f.formId) q = q.eq("form_id", f.formId);
-    if (f.projectId) q = q.eq("project_id", f.projectId);
+    q = inScope(q, f);
     if (f.from) q = q.gte("created_at", f.from);
     if (f.to) q = q.lte("created_at", dayEnd(f.to));
     return q;
@@ -165,7 +168,7 @@ export async function dataReport(f, { projects }) {
   return {
     title: "Data collection report",
     filters: [
-      ["Project", f.projectId ? projectName(projects, f.projectId) : "All projects"],
+      ["Project", scopeLabel(projects, f)],
       ["Form", f.formId ? formById.get(f.formId)?.title || "" : "All forms"],
       ["Submitted", range(f)],
     ],
@@ -183,7 +186,7 @@ export async function requisitionReport(f, { projects }) {
   const reqs = await fetchAll(() => {
     let q = supabase.from("requisitions")
       .select("*, requisition_lines(amount), profiles!requisitions_user_id_fkey(full_name), projects(code, name)").order("id");
-    if (f.projectId) q = q.eq("project_id", f.projectId);
+    q = inScope(q, f);
     if (f.status) q = q.eq("status", f.status);
     if (f.from) q = q.gte("created_at", f.from);
     if (f.to) q = q.lte("created_at", dayEnd(f.to));
@@ -212,7 +215,7 @@ export async function requisitionReport(f, { projects }) {
   const money = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
   return {
     title: "Requisitions and spending report",
-    filters: [["Project", f.projectId ? projectName(projects, f.projectId) : "All projects"], ["Status", f.status ? REQ_STATUS[f.status] : "All statuses"], ["Raised", range(f)]],
+    filters: [["Project", scopeLabel(projects, f)], ["Status", f.status ? REQ_STATUS[f.status] : "All statuses"], ["Raised", range(f)]],
     note: "Totals are the sum of each requisition's cost lines, in each project's own currency (a requisition made in another currency is converted at the exchange rate on it). Totals across projects with different currencies are added together as they are, so read them project by project. Approved means approved by both Finance and the executive director.",
     kpis: [
       { label: "Requisitions", value: reqs.length },
@@ -234,10 +237,11 @@ export async function requisitionReport(f, { projects }) {
 // The dates limit the learning entries only: a register is a snapshot, so it always shows the current state.
 export async function riskReport(f, { projects }) {
   const [risks, learning, people] = await Promise.all([
-    fetchAll(() => { let q = supabase.from("risks").select("*").order("id"); if (f.projectId) q = q.eq("project_id", f.projectId); return q; }),
+    fetchAll(() => { let q = supabase.from("risks").select("*").order("id"); q = inScope(q, f); return q; }),
     fetchAll(() => {
       let q = supabase.from("learning_log").select("*").order("id");
       if (f.projectId) q = q.or(`project_id.eq.${f.projectId},project_id.is.null`);
+      else if (f.projectIds) q = q.or(f.projectIds.length ? `project_id.in.(${f.projectIds.join(",")}),project_id.is.null` : "project_id.is.null");
       if (f.from) q = q.gte("entry_date", f.from);
       if (f.to) q = q.lte("entry_date", f.to);
       return q;
@@ -262,7 +266,7 @@ export async function riskReport(f, { projects }) {
 
   return {
     title: "Risks and learning report",
-    filters: [["Project", f.projectId ? projectName(projects, f.projectId) : "All projects"], ["Learning entries dated", range(f)]],
+    filters: [["Project", scopeLabel(projects, f)], ["Learning entries dated", range(f)]],
     note: "The register shows every risk as it stands today. Rating is likelihood times impact (1 to 25): low 1-4, medium 5-9, high 10-15, critical 16-25. The heat map counts risks that are not closed. The dates limit the lessons and decisions only.",
     kpis: [
       { label: "Open risks", value: live.length }, { label: "High or critical", value: live.filter((r) => ["high", "critical"].includes(riskBandOf(scoreOf(r)))).length },

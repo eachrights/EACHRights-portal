@@ -25,7 +25,7 @@ test("Finance plus executive director: both steps open, but never on their own r
 
 test("roles that do not include Finance still cannot do the Finance step", async () => {
   await setUser(db, ids.manager, "project_manager,me_manager");
-  assert.match(await refusal(db, "select decide_requisition($1, 'finance_approve', null)", [req]), /Only Finance/);
+  assert.match(await refusal(db, "select decide_requisition($1, 'finance_approve', null)", [req]), /not allowed to review a requisition first/);
 });
 
 test("permissions combine: any one role that allows it is enough", async () => {

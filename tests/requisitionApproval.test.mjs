@@ -29,13 +29,13 @@ test("the executive director cannot approve before Finance has cleared it", asyn
 test("Finance cannot give the final approval", async () => {
   await setUser(db, ids.finance, "finance");
   await decide("finance_approve");
-  assert.match(await refusal(db, "select decide_requisition($1, 'approve', null)", [req]), /Only the executive director/);
+  assert.match(await refusal(db, "select decide_requisition($1, 'approve', null)", [req]), /not allowed to give final approval/);
   assert.equal((await statusNow()).status, "finance_approved");
 });
 
 test("only Finance can do the first step, and only once", async () => {
   await setUser(db, ids.director, "executive_director");
-  assert.match(await refusal(db, "select decide_requisition($1, 'finance_approve', null)", [req]), /Only Finance/);
+  assert.match(await refusal(db, "select decide_requisition($1, 'finance_approve', null)", [req]), /not allowed to review a requisition first/);
   await setUser(db, ids.finance, "finance");
   await decide("finance_approve");
   assert.match(await refusal(db, "select decide_requisition($1, 'finance_approve', null)", [req]), /not waiting for Finance/);

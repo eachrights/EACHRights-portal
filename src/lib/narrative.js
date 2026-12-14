@@ -127,11 +127,31 @@ export async function narrativeReport(f, { canSeeCosts }) {
   const ordered = [];
   const walk = (parent) => (byParent.get(parent) || []).sort((a, b) => byCode(a.code, b.code) || String(a.title).localeCompare(String(b.title))).forEach((n) => { ordered.push(n); walk(n.id); });
   walk(null);
-  const resultBlocks = ordered.filter((n) => RESULT_LEVELS.includes(n.level)).map((n) => {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const label = (n) => `${LEVEL[n.level] || n.level}${n.code ? ` ${n.code}` : ""}: ${n.title}`;
+  const results = ordered.filter((n) => RESULT_LEVELS.includes(n.level));
+  const evidenceText = (mine) => {
+    const ids = new Set(mine.map((x) => x.i.id));
+    const ok = approved.filter((v) => ids.has(v.indicator_id));
+    const n = ok.filter((v) => evidenceOn.has(v.id)).length;
+    return n ? `${n} of ${plural(ok.length, "approved value has", "approved values have")} evidence attached on the portal.` : "";
+  };
+  const resultBlocks = results.flatMap((n) => {
     const mine = scored.filter((x) => x.i.framework_node_id === n.id);
-    const parts = [n.description ? n.description.trim() : "", mine.length > 1 ? rollup(mine) : "", ...mine.map(indicatorSentence)];
-    if (!mine.length) parts.push("No indicators are linked to this result yet.");
-    return { id: `node-${n.id}`, heading: `${LEVEL[n.level] || n.level}${n.code ? ` ${n.code}` : ""}: ${n.title}`, text: parts.filter(Boolean).join("\n\n") };
+    const parent = byId.get(n.parent_id);
+    const row = (key, heading, text, placeholder) => ({ id: `node-${n.id}-${key}`, card: n.title, heading, text, placeholder });
+    return [
+      row("link", "Plan link", parent ? `${label(n)} (under ${label(parent)})` : label(n)),
+      row("changed", "What changed", [mine.length > 1 ? rollup(mine) : "", ...mine.map(indicatorSentence)].filter(Boolean).join("\n\n"), "What is different because of the work? Give dates, places and numbers."),
+      row("why", "Why it matters", (n.description || "").trim(), "Who benefits, and how?"),
+      row("ours", "Our contribution", "", "What did EACHRights do, and with which partners?"),
+      row("evidence", "Evidence", evidenceText(mine), "Links, reports or media coverage."),
+    ];
+  });
+  const statusFor = (mine) => (!mine.some((x) => x.cur != null) ? "Not reported" : mine.every((x) => x.pct >= 100) ? "Delivered" : mine.some((x) => x.pct != null) ? "Partly delivered" : "Progressing");
+  const progressRows = results.map((n) => {
+    const mine = scored.filter((x) => x.i.framework_node_id === n.id);
+    return [label(n), mine.filter((x) => x.cur != null).map((x) => `${x.i.name}: ${withUnit(x.cur, x.i.unit)}`).join("; ") || "No approved data.", statusFor(mine)];
   });
   const linked = new Set(nodes.map((n) => n.id));
   const loose = scored.filter((x) => !x.i.framework_node_id || !linked.has(x.i.framework_node_id));
@@ -169,13 +189,16 @@ export async function narrativeReport(f, { canSeeCosts }) {
 
   // ---- 7. Budget and finance (only for people who may see costs) ----
   const sections = [
-    { id: "summary", title: "Executive summary", blocks: [{ id: "overview", heading: "Overview", text: overview }, { id: "headline", heading: "Headline results", text: headline }], tables: [] },
-    { id: "background", title: "Background", blocks: [
+    { id: "summary", title: "Introduction", blocks: [{ id: "overview", heading: "Overview", text: overview }, 
       { id: "about", heading: "About the project", text: p.summary ? p.summary.trim() : "", placeholder: "Add a short description of the project and what it aims to achieve." },
       { id: "details", heading: "Key details", text: details },
     ], tables: [] },
+    { id: "glance", title: "At a glance", blocks: [{ id: "headline", heading: "Headline achievements", text: headline }], tables: [{
+      name: "Key figures", columns: [{ h: "Result" }, { h: "Total", kind: "num" }],
+      rows: [["Indicators tracked", scored.length], ["Targets met", scored.filter((x) => x.pct >= 100).length], ["Approved indicator values", approved.length], ["Values with evidence", withEvidence], ["Form submissions", subs.length]],
+    }] },
     {
-      id: "results", title: "Progress against the results framework", blocks: resultBlocks,
+      id: "results", title: "Reporting according to results", blocks: resultBlocks,
       tables: [{
         name: "Indicator results",
         columns: [{ h: "Code" }, { h: "Indicator" }, { h: "Unit" }, { h: "Baseline", kind: "num" }, { h: "Target", kind: "num" }, { h: "Achieved", kind: "num" }, { h: "% of target", kind: "pct" }, { h: "Status" }],
@@ -223,16 +246,25 @@ export async function narrativeReport(f, { canSeeCosts }) {
     p.next_report_due ? `The next report is due on ${fmtDate(p.next_report_due)}.` : "",
   ].filter(Boolean).join(" ");
   sections.push({
-    id: "forward", title: "Challenges, lessons learned and way forward",
+    id: "progress", title: "Progress against the plan", blocks: [],
+    tables: [{ name: "Plan commitments and evidence", columns: [{ h: "Plan commitment" }, { h: "Evidence" }, { h: "Status" }], rows: progressRows }],
+  });
+  sections.push({
+    id: "forward", title: "Key takeaways and looking ahead",
     blocks: [
       { id: "challenges", heading: "Challenges", text: "", placeholder: "What slowed or blocked the work in this period, and how did the team respond?", hint: "Blank boxes are left out of the report." },
       { id: "lessons", heading: "Lessons learned", text: learningSentence(rl.learning), placeholder: "What worked well, what would you do differently?" },
-      { id: "forward", heading: "Way forward", text: priorities },
+      { id: "forward", heading: "Looking ahead", text: priorities },
     ], tables: [
       { name: "Lessons learned", columns: LESSON_COLUMNS, rows: lessonRows(rl.learning) },
       { name: "Adaptive management decisions", columns: DECISION_COLUMNS, rows: decisionRows(rl.learning) },
     ],
   });
+
+  sections.push({ id: "thanks", title: "With thanks", tables: [], blocks: [
+    { id: "thanks", text: [p.donor ? `We thank our funder, ${p.donor}.` : "", p.partners ? `We also thank our partners: ${p.partners}.` : ""].filter(Boolean).join(" "), placeholder: "Thank funders, partners and communities." },
+    { id: "contacts", text: "The East African Centre for Human Rights (EACHRights)\nApartment N5, Nine Planets Apartments, Kabarnet Road\nP.O. Box 19494-00100, Nairobi, Kenya\nOffice: +254 701 670 090\nwww.eachrights.or.ke · info@eachrights.or.ke" },
+  ] });
 
   return {
     kind: "narrative",

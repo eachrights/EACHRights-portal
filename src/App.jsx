@@ -1,17 +1,21 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { supabase } from "./supabaseClient";
 import { ORG_NAME, PORTAL_NAME, LOGO_SRC } from "./config";
-import { labelsFor, rolesOf, can, canAssign, canCreateProjects, canDeleteProjects } from "./roles";
+import { labelsFor, rolesOf, can, canAssign, canCreateProjects, canDeleteProjects, clearPermissionTable } from "./roles";
+import { loadPermissions, loadMyExtras } from "./lib/permissions";
 const Attendance = lazy(() => import("./pages/Attendance.jsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const Leave = lazy(() => import("./pages/Leave.jsx"));
+const Appraisals = lazy(() => import("./pages/Appraisals.jsx"));
 import IdleLogout from "./components/IdleLogout.jsx";
 const Requisitions = lazy(() => import("./pages/Requisitions.jsx"));
 const Finance = lazy(() => import("./pages/Finance.jsx"));
+const FinanceHistory = lazy(() => import("./pages/FinanceHistory.jsx"));
 const Indicators = lazy(() => import("./pages/Indicators.jsx"));
 const AuditLog = lazy(() => import("./pages/AuditLog.jsx"));
 const Admin = lazy(() => import("./pages/Admin.jsx"));
 const Frameworks = lazy(() => import("./pages/Frameworks.jsx"));
+const MyProgramme = lazy(() => import("./pages/MyProgramme.jsx"));
 const Projects = lazy(() => import("./pages/Projects.jsx"));
 const Forms = lazy(() => import("./pages/Forms.jsx"));
 const Data = lazy(() => import("./pages/Data.jsx"));
@@ -22,6 +26,7 @@ const Notifications = lazy(() => import("./pages/Notifications.jsx"));
 const Reports = lazy(() => import("./pages/Reports.jsx"));
 const Register = lazy(() => import("./pages/Register.jsx"));
 const Complaints = lazy(() => import("./pages/Complaints.jsx"));
+const Signatures = lazy(() => import("./pages/Signatures.jsx"));
 const RisksLearning = lazy(() => import("./pages/RisksLearning.jsx"));
 import { NotificationsProvider, NotificationToasts, UnreadBadge } from "./components/NotificationCenter.jsx";
 import { useQueue } from "./lib/offline.js";
@@ -47,8 +52,11 @@ const ICONS = {
   finance: <><circle cx="12" cy="12" r="9" /><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5V8M12 16v1.5" /></>,
   requisitions: <><path d="M6 3h9l3 3v15H6z" /><path d="M9 11h6M9 15h6M9 7h3" /></>,
   leave: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
+  signatures: <><path d="M3 16c3-7 5-10 6-8s-2 7 0 7 3-5 5-5 1 3 3 3" /><path d="M3 21h18" /></>,
+  appraisals: <><circle cx="12" cy="8" r="4" /><path d="M5 21c0-4 3-6 7-6s7 2 7 6M16 4.5l1.5 1.5L20 3.5" /></>,
   indicators: <path d="M4 20V10M10 20V4M16 20v-8M22 20H2" />,
   frameworks: <><circle cx="12" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M12 7v4M12 11H6v6M12 11h6v6" /></>,
+  myprogramme: <><circle cx="12" cy="8" r="3.2" /><path d="M5 20c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4" /></>,
   projects: <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z" />,
   forms: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
   data: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M9 4v16" /></>,
@@ -76,6 +84,26 @@ function Credit({ light }) {
     <p className={"credit" + (light ? " light" : "")}>
       Website by <a href={`mailto:${CREDIT_EMAIL}?subject=Website%20enquiry`}>Stepcraft Technologies</a>
     </p>
+  );
+}
+
+// Loading screens: a branded full-page one while the profile and permissions load, and a small inline one while a page loads.
+function Spinner({ small }) {
+  return <span className={"spinner" + (small ? " small" : "")} role="status" aria-label="Loading"><i /></span>;
+}
+function LoadingScreen({ text = "Loading your workspace" }) {
+  return (
+    <div className="boot" role="status" aria-live="polite">
+      <div className="boot-card">
+        <div className="boot-mark">
+          <svg className="boot-ring" viewBox="0 0 100 100" aria-hidden="true"><circle className="track" cx="50" cy="50" r="44" /><circle className="arc" cx="50" cy="50" r="44" /></svg>
+          <img src={LOGO_SRC} alt="" />
+        </div>
+        <h2>{PORTAL_NAME}</h2>
+        <p>{text}<span className="dots" aria-hidden="true"><b>.</b><b>.</b><b>.</b></span></p>
+        <div className="boot-bar" aria-hidden="true"><span /></div>
+      </div>
+    </div>
   );
 }
 
@@ -186,7 +214,7 @@ function ChangePassword({ onDone }) {
 }
 
 // Every page has an address (#/projects, #/forms, ...) so the browser's Back and Forward buttons move between pages.
-const TABS = ["audit", "reports", "notifications", "attendance", "requisitions", "finance", "leave", "calendar", "projects", "workplan", "risks", "dashboard", "frameworks", "indicators", "forms", "register", "complaints", "data", "approvals", "admin"];
+const TABS = ["audit", "reports", "notifications", "attendance", "requisitions", "finance", "finance-history", "leave", "signatures", "appraisals", "calendar", "myprogramme", "projects", "workplan", "risks", "dashboard", "frameworks", "indicators", "forms", "register", "complaints", "data", "approvals", "admin"];
 const tabFromHash = () => {
   const t = window.location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
   if (t === "travel") return "requisitions"; // the Travel page moved into Requisitions
@@ -198,7 +226,7 @@ export default function App() {
 }
 
 function Portal() {
-  const { projectId: chosenProject, setProjectId } = useProject();
+  const { projectId: chosenProject, setProjectId, programme: chosenProgramme } = useProject();
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [tab, setTab] = useState(() => {
@@ -206,6 +234,16 @@ function Portal() {
   });
   const [focus, setFocus] = useState(null);
   const [reload, setReload] = useState(0);
+  // Menu groups the person has folded away (remembered on this device). The group holding the current page always stays open.
+  const DEFAULT_FOLDED = ["My work", "M&E", "Finance", "Administration"];
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("navCollapsed")) || DEFAULT_FOLDED; } catch { return DEFAULT_FOLDED; }
+  });
+  const toggleGroup = (label) => setCollapsed((c) => {
+    const next = c.includes(label) ? c.filter((x) => x !== label) : [...c, label];
+    try { localStorage.setItem("navCollapsed", JSON.stringify(next)); } catch { /* preference just will not be remembered */ }
+    return next;
+  });
   useQueue(); // sends form submissions saved offline as soon as there is signal
   // Changing the address adds a history entry; the hashchange listener below then shows that page.
   const navigate = (next) => { if (tabFromHash() === next) setTab(next); else window.location.hash = "/" + next; };
@@ -248,6 +286,17 @@ function Portal() {
 
   // Project managers may read the audit entries of their own projects, so they get the Audit log page too.
   const [managesProject, setManagesProject] = useState(false);
+  // Anyone who leads a programme or sits on its team gets the My programme page (schema_v56 adds the team).
+  const [onProgramme, setOnProgramme] = useState(false);
+  useEffect(() => {
+    if (!session) return setOnProgramme(false);
+    const id = session.user.id;
+    Promise.all([
+      supabase.from("programmes").select("id").eq("lead_id", id).limit(1),
+      supabase.from("programme_members").select("programme_id").eq("user_id", id).limit(1),
+    ]).then(([a, b]) => setOnProgramme((a.data || []).length > 0 || (b.error ? 0 : (b.data || []).length) > 0));
+  }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!session) return setManagesProject(false);
     const id = session.user.id;
@@ -257,16 +306,30 @@ function Portal() {
 
   useEffect(() => {
     if (!session) return setProfile(null);
+    // The person's own extra permissions (schema_v55.sql) travel with the profile, so every rule asked about their roles counts them.
     supabase.from("profiles").select("*").eq("id", session.user.id).single()
-      .then(({ data }) => setProfile(data));
+      .then(async ({ data }) => setProfile(data ? { ...data, extra_permissions: await loadMyExtras(session.user.id) } : data));
   }, [session]);
+
+  // What each role may do is a table in the database (schema_v53.sql). Load it at sign-in, before any screen decides what to show.
+  // If it cannot be read (the migration has not been run yet) the standard rules in roles.js are used.
+  const [permsReady, setPermsReady] = useState(false);
+  const [, setPermsVersion] = useState(0);
+  useEffect(() => {
+    if (!session) { clearPermissionTable(); setPermsReady(false); return; }
+    let live = true;
+    loadPermissions().then(() => { if (live) setPermsReady(true); });
+    return () => { live = false; };
+  }, [session?.user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // After someone edits the matrix: load the table again and redraw every screen with the new rules.
+  const refreshPermissions = async () => { await loadPermissions(); setPermsVersion((n) => n + 1); };
 
   if (!session) return <Login />;
   // The lock lives in app_metadata (the person cannot edit it) and the database enforces it; the older user_metadata flag is still honoured for accounts not yet moved over.
   if (session.user.app_metadata?.must_change_password || session.user.user_metadata?.must_change_password || pending) {
     return <ChangePassword onDone={(user) => { setPending(false); setSession({ ...session, user }); }} />;
   }
-  if (!profile) return <p className="loading">Loading your profile…</p>;
+  if (!profile || !permsReady) return <LoadingScreen text="Loading your profile" />;
   if (profile.active === false) {
     supabase.auth.signOut();
     return <p className="loading">This account has been deactivated. Contact IT.</p>;
@@ -275,8 +338,9 @@ function Portal() {
   const r = rolesOf(profile);   // all of this person's roles; every rule in roles.js accepts the list
   const groups = [
     ["Home", [["dashboard", "Dashboards"], ["notifications", "Notifications"]]],
-    ["My work", [["attendance", "Attendance"], ["requisitions", "Requisitions"], ["leave", "Leave"], ["calendar", "Calendar"], ["complaints", "Complaints & feedback"]]],
+    ["My work", [["attendance", "Attendance"], ["requisitions", "Requisitions"], ["leave", "Leave"], ["signatures", "Signature & stamps"], ["appraisals", "Appraisals"], ["calendar", "Calendar"], ["complaints", "Complaints & feedback"]]],
     ["M&E", [
+      ...(onProgramme || canDeleteProjects(profile) ? [["myprogramme", "My programme"]] : []),
       ["projects", "Projects"],
       ["workplan", "Workplan"],
       ["risks", "Risks & learning"],
@@ -288,8 +352,8 @@ function Portal() {
       ["approvals", "Approvals & portfolio"],
       ["reports", "Reports"],
     ]],
-    ...(can.viewFinance(r) ? [["Finance", [["finance", "Requisitions to approve"]]]] : []),
-    ...(canAssign(profile) || can.viewAudit(r) || managesProject ? [["Administration", [...(canAssign(profile) ? [["admin", "Admin"]] : []), ...(can.viewAudit(r) || managesProject ? [["audit", "Audit log"]] : [])]]] : []),
+    ...(can.viewFinance(r) ? [["Finance", [["finance", "Requisitions to approve"], ["finance-history", "Requisition history"]]]] : []),
+    ...(canAssign(profile) || can.manageRoles(r) || can.viewAudit(r) || managesProject ? [["Administration", [...(canAssign(profile) || can.manageRoles(r) ? [["admin", "Admin"]] : []), ...(can.viewAudit(r) || managesProject ? [["audit", "Audit log"]] : [])]]] : []),
   ];
 
   const allowed = groups.flatMap(([, items]) => items.map((x) => x[0]));
@@ -306,10 +370,14 @@ function Portal() {
           <small>{PORTAL_NAME}</small>
         </div>
         <nav>
-          {groups.map(([label, items]) => (
+          {groups.map(([label, items]) => {
+            const shut = collapsed.includes(label) && !items.some(([id]) => id === current);
+            return (
             <div className="group" key={label}>
-              <span className="group-label">{label}</span>
-              {items.map(([id, text, soon]) => soon ? (
+              <button type="button" className="group-toggle" aria-expanded={!shut} onClick={() => toggleGroup(label)}>
+                {label}<span aria-hidden="true">{shut ? "\u25B8" : "\u25BE"}</span>
+              </button>
+              {!shut && items.map(([id, text, soon]) => soon ? (
                 <button key={id} className="soon" disabled title="Coming in a later step">
                   <Icon name={id} />{text}<small>Soon</small>
                 </button>
@@ -319,25 +387,30 @@ function Portal() {
                 </button>
               ))}
             </div>
-          ))}
+            );
+          })}
         </nav>
-        <div className="me">
-          <div className="avatar">{initials(profile.full_name)}</div>
-          <div className="me-text"><strong>{profile.full_name}</strong><small title={labelsFor(r)}>{labelsFor(r)}</small></div>
-          <button className="link" onClick={() => supabase.auth.signOut()}>Sign out</button>
-        </div>
         <Credit light />
       </aside>
       <main key={reload}>
+        <header className="topbar">
+          <div className="avatar">{initials(profile.full_name)}</div>
+          <div className="me-text"><strong>{profile.full_name}</strong><small title={labelsFor(r)}>{labelsFor(r)}</small></div>
+          <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
+        </header>
         <ProjectBar page={current} />
-        <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading…</p>}>
-        {NEEDS_PROJECT.includes(current) && !chosenProject ? <ChoosePrompt what={NEEDS_WHAT[current]} /> : <>
+        <Suspense fallback={<div className="page-loading"><Spinner small /><span>Loading page</span></div>}>
+        {NEEDS_PROJECT.includes(current) && !chosenProject && !(current === "frameworks" && chosenProgramme && chosenProgramme.id !== "none") ? <ChoosePrompt what={NEEDS_WHAT[current]} /> : <>
         {current === "attendance" && <Attendance profile={profile} approver={can.approveRequests(r)} reviewer={can.viewAllHours(r)} corrector={can.correctAttendance(r)} manager={can.manageAttendance(r)} />}
         {current === "requisitions" && <Requisitions profile={profile} reviewer={can.viewCosts(r) || can.viewFinance(r)} />}
         {current === "finance" && can.viewFinance(r) && <Finance profile={profile} role={r} />}
+        {current === "finance-history" && can.viewFinance(r) && <FinanceHistory />}
         {current === "leave" && <Leave profile={profile} reviewer={can.approveRequests(r)} />}
+        {current === "signatures" && <Signatures profile={profile} canManage={can.manageStamps(r)} />}
+        {current === "appraisals" && <Appraisals profile={profile} isED={can.manageAppraisals(r)} />}
         {current === "calendar" && <Calendar profile={profile} reviewer={can.approveRequests(r)} />}
-        {current === "projects" && <Projects canSeeCosts={can.viewCosts(r)} canCreate={canCreateProjects(profile)} canDelete={canDeleteProjects(profile)} canImport={can.editFrameworks(r)} go={go} userId={profile.id} seesAll={canAssign(profile)} />}
+        {current === "myprogramme" && <MyProgramme userId={profile.id} seesAll={canDeleteProjects(profile)} go={go} />}
+        {current === "projects" && <Projects canSeeCosts={can.viewCosts(r)} canCreate={canCreateProjects(profile)} canDelete={canDeleteProjects(profile)} canImport={can.editFrameworks(r)} canRecordSpend={can.recordSpend(r)} go={go} userId={profile.id} seesAll={canAssign(profile)} />}
         {current === "forms" && <Forms canManage={can.manageForms(r)} />}
         {current === "complaints" && <Complaints profile={profile} />}
         {current === "register" && can.useRegister(r) && <Register profile={profile} />}
@@ -348,10 +421,10 @@ function Portal() {
         {current === "frameworks" && <Frameworks key={focus} canEdit={can.editFrameworks(r)} canSignoff={can.signoffFrameworks(r)} myId={profile.id} initialProjectId={focus} />}
         {current === "indicators" && <Indicators reviewer={can.approveIndicators(r)} profile={profile} canManage={can.editFrameworks(r)} canDelete={can.admin(r)} />}
         {current === "notifications" && <Notifications profile={profile} go={go} isIT={can.admin(r)} />}
-        {current === "reports" && <Reports profile={profile} canSeeCosts={can.viewCosts(r)} />}
+        {current === "reports" && <Reports profile={profile} canSeeCosts={can.viewCosts(r)} go={go} />}
         {current === "dashboard" && <Dashboard reviewer={can.viewCosts(r)} go={go} canAdmin={can.admin(r)} canEditPlan={can.editFrameworks(r)} />}
         {current === "audit" && (can.viewAudit(r) || managesProject) && <AuditLog />}
-        {current === "admin" && canAssign(profile) && <Admin me={profile} isAdmin={can.admin(r)} />}
+        {current === "admin" && (canAssign(profile) || can.manageRoles(r)) && <Admin me={profile} isAdmin={can.admin(r)} canInvite={canAssign(profile)} canManageRoles={can.manageRoles(r)} onPermissionsChanged={refreshPermissions} />}
         </>}
         </Suspense>
       </main>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useProject } from "../lib/projectContext.jsx";
+import { supabase } from "../supabaseClient";
+import { rollup, ROLLUPS } from "../lib/programmeRollup.js";
 import { loadDashboardData, summarise, BANDS, bandColor } from "../lib/dashboardData";
 import { buildDeck } from "../lib/deck";
 import { downloadPptx } from "../lib/exportPptx";
@@ -48,7 +50,7 @@ function Kpi({ label, value, hint, onClick, children }) {
 export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const { projectId: globalProject, setProjectId: setGlobalProject } = useProject();
+  const { projectId: globalProject, setProjectId: setGlobalProject, programme, inProgramme } = useProject();
   const scope = globalProject || "all";
   const setScope = (v) => setGlobalProject(v === "all" ? "" : v);
   const [tab, setTab] = useState("overview");
@@ -60,16 +62,33 @@ export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
   const [presenting, setPresenting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [spinning, setSpinning] = useState(false);
-  useEffect(() => { setIndId(""); setFilter("all"); }, [globalProject]);
+  useEffect(() => { setIndId(""); setFilter("all"); }, [globalProject, programme?.id]);
 
   const load = () => loadDashboardData(reviewer).then(setData).catch((e) => setError(e.message || "Could not load the dashboard."));
   useEffect(() => { load(); }, [reviewer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function refresh() { setSpinning(true); setError(""); await load(); setSpinning(false); }
 
-  const projects = useMemo(() => (data ? data.projects.filter((p) => scope === "all" || p.id === scope) : []), [data, scope]);
+  // One project if chosen, otherwise every project in the programme chosen in the bar (or all of them).
+  const projects = useMemo(() => (data ? data.projects.filter((p) => (scope === "all" ? inProgramme(p) : p.id === scope)) : []), [data, scope, inProgramme]);
   const sum = useMemo(() => summarise(projects), [projects]);
-  const scopeLabel = scope === "all" ? "All projects" : projects[0] ? `${projects[0].code}: ${projects[0].name}` : "";
+
+  // Programme indicators (schema_v49), shown when a programme is chosen and no single project is. Each is worked out from the
+  // current values of the project indicators linked to it, which the dashboard already holds.
+  const [pinds, setPinds] = useState([]);
+  const progId = programme && programme.id !== "none" ? programme.id : "";
+  useEffect(() => {
+    if (!progId) { setPinds([]); return undefined; }
+    let live = true;
+    supabase.from("programme_indicators").select("*").eq("programme_id", progId).order("sort_order").order("code")
+      .then(({ data, error: err }) => { if (live) setPinds(err ? [] : (data || [])); });
+    return () => { live = false; };
+  }, [progId]);
+  const progInds = useMemo(() => (scope !== "all" || !progId ? [] : pinds.map((pi) => {
+    const linked = projects.flatMap((p) => p.indicators.filter((i) => i.programme_indicator_id === pi.id));
+    return { pi, r: rollup(pi, linked, Object.fromEntries(linked.map((i) => [i.id, i.current]))) };
+  })), [pinds, projects, scope, progId]);
+  const scopeLabel = scope === "all" ? (programme ? `${programme.name}: all projects` : "All projects") : projects[0] ? `${projects[0].code}: ${projects[0].name}` : "";
   const slides = useMemo(() => (data ? buildDeck(data, projects, scopeLabel) : []), [data, projects, scopeLabel]);
 
   const allInds = useMemo(() => projects.flatMap((p) => p.indicators.map((x) => ({ ...x, project: p }))), [projects]);
@@ -165,6 +184,25 @@ export default function Dashboard({ reviewer, go, canAdmin, canEditPlan }) {
 
           {curTab === "overview" && (
             <>
+              {progInds.length > 0 && (
+                <div className="card">
+                  <div className="dash-head tight"><h3>{programme.name}: programme indicators</h3><small>worked out from approved project data</small></div>
+                  <table>
+                    <thead><tr><th>Indicator</th><th>Now</th><th>Target</th><th>Achievement</th><th>Projects reporting</th></tr></thead>
+                    <tbody>
+                      {progInds.map(({ pi, r }) => (
+                        <tr key={pi.id}>
+                          <td><strong>{pi.code}</strong> {pi.name}<br /><small className="muted">{ROLLUPS[pi.rollup]} · {pi.unit}</small></td>
+                          <td>{r.value == null ? <small className="muted">No approved data</small> : r.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                          <td>{r.target == null ? "" : r.target.toLocaleString(undefined, { maximumFractionDigits: 2 })}{r.derived && <small className="muted"> (from projects)</small>}</td>
+                          <td>{r.pct == null ? "" : <>{r.pct}%<div className="bar mini"><div style={{ width: Math.min(100, r.pct) + "%" }} /></div></>}</td>
+                          <td>{r.linked === 0 ? <small className="muted">None linked</small> : `${r.reporting} of ${r.linked}`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <div className="charts">
                 <div className="card">
                   <h3>Indicators by status</h3>

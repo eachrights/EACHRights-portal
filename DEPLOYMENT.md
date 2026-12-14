@@ -5,7 +5,7 @@ Do these in order. Tick each one off. Details of each feature are in README.md; 
 ## 1. Database (Supabase > SQL Editor)
 Run the files in `supabase/` once each, in this order, and stop if one reports an error:
 
-`schema.sql`, `schema_v2.sql` ... `schema_v13.sql`, `schema_v13_fix.sql`, `schema_v14.sql` ... `schema_v29.sql`, `schema_v29b_schedules.sql`, `schema_v30.sql` ... `schema_v38.sql`
+`schema.sql`, `schema_v2.sql` ... `schema_v13.sql`, `schema_v13_fix.sql`, `schema_v14.sql` ... `schema_v29.sql`, `schema_v29b_schedules.sql`, `schema_v30.sql` ... `schema_v55.sql`
 
 - Before `schema_v29b_schedules.sql`: replace `YOUR-PROJECT-REF` and `YOUR-LONG-RANDOM-SECRET` in it. The secret must be the same value you set as `CRON_SECRET` in step 3. It needs the `pg_cron` and `pg_net` extensions (Database > Extensions).
 - `schema_v33.sql` switches on `pg_trgm` and `pgcrypto` itself.
@@ -51,14 +51,21 @@ Only `invite-staff` and `manage-staff` are needed to add and manage staff. The o
 4. Quick check as IT admin: sign in, open Admin, send one test invite.
 
 ## Changing roles or permissions
-Who can do what is written in three places. `npm run check:roles` compares them and stops the build (so Vercel will not deploy) if they disagree.
+**What a role may do is a table in the database (`role_permissions`, from `schema_v53.sql`).** IT and the executive director edit it on Admin > Roles and permissions: tick or untick a box and it is saved at once, recorded in the audit log, and enforced by the database straight away. Screens that are already open catch up when the page is reloaded or the person signs in again. IT and the executive director always keep `manageRoles` and `assignRoles` (so nobody can be locked out), and only IT can change the IT admin column.
 
-1. `src/roles.js` (what the screens show) and, for a new rule, one line in `scripts/check-roles.mjs` saying which SQL helper function mirrors it.
-2. The SQL helper function (for example `can_view_costs()`), in a new `schema_vNN.sql` with `create or replace function`. Never edit an old migration that has already been run.
-3. The invite function's role list in `supabase/functions/invite-staff/index.ts`, then redeploy it.
+Running `schema_v53.sql` changes nothing by itself: it starts with exactly the rules that were in code. Run it before deploying this version, then redeploy `invite-staff` and `manage-staff` (they read `assignRoles` from the table). Running it again later never restores a permission someone switched off. If the screens cannot read the table they fall back to the starting rules in `src/roles.js` and the matrix says so.
+
+**Still fixed in code, not in the table:** who may create or delete projects, who may grant the IT admin role, who is notified about requisitions and appraisals, the stamp and report sign-off role lists (they have their own settings), and `is_reviewer()`.
+
+**Extra permissions for one person** (`schema_v55.sql`): Admin > Staff and roles > Profile. They add to the person's roles and are enforced by the same `has_permission()`; redeploy `invite-staff` and `manage-staff` once so they count an extra "assign roles".
+
+**Adding a new permission** (a new thing a role can be allowed to do) needs, and `npm run check:roles` stops the build unless all agree:
+1. `src/roles.js`: a line in `DEFAULT_GRANTS` (the starting roles) and one in `PERMISSIONS` (label and group).
+2. `scripts/check-roles.mjs`: one line in `SQL_FOR` naming its SQL helper, or in `NOT_CHECKED` if it is enforced inside a larger function.
+3. A new `schema_vNN.sql` that inserts the permission into `permissions`, gives the starting roles their rows in `role_permissions`, and creates the helper as `select has_permission('key')`. Never edit an old migration that has already been run.
 
 **Several roles per person (schema_v39.sql).** `profiles.roles` is the list; `profiles.role` always equals the first one and is kept only for older code. New SQL must ask `my_roles() && array[...]` (or `'x' = any(my_roles())`), never `my_role()`. In JavaScript pass `rolesOf(profile)` (not `profile.role`) to the rules in `can{}`; they allow an action when any role allows it. After running `schema_v39.sql`, redeploy `invite-staff` and `manage-staff`.
 
-**Adding a new role** also needs a migration that drops and re-creates the `profiles_roles_check` constraint (and, before v39, `profiles_role_check`) with the new name, plus a label in `ROLE_LABELS`.
+**Adding a new role** no longer needs code or a migration: IT and the executive director create roles on Admin > Roles and permissions (`schema_v54.sql`; redeploy `invite-staff` once). Only the nine built-in roles are listed in `ROLE_LABELS`; `npm run check:roles` compares them with the seed in `schema_v54.sql`. Archive a role instead of deleting it; a role that people hold cannot be archived.
 
-The check compares role names only. It cannot see rules that are written inside larger functions (for example the Finance, then executive director order in `decide_requisition()`); those are listed as "not checked" in `scripts/check-roles.mjs` and still need a manual look when they change.
+The check confirms the starting content of the table, the helper functions and the edge functions agree with `src/roles.js`. It cannot see the order of steps written inside larger functions (for example Finance, then executive director, in `decide_requisition()`); those still need a manual look when they change.

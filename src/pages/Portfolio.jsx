@@ -1,11 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { currentValue } from "../lib/indicators";
+import { useProject } from "../lib/projectContext.jsx";
 
 const money = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
 
+// Budgets are in each project's donor currency and are not converted, so a total is shown per currency.
+const budgetText = (list) => {
+  const by = {};
+  list.forEach((p) => { if (p.budget != null) by[p.currency || ""] = (by[p.currency || ""] || 0) + Number(p.budget); });
+  return Object.entries(by).map(([cur, n]) => `${cur} ${money(n)}`.trim()).join(" + ");
+};
+
+// The projects in the programme chosen in the bar (or the one project chosen), grouped under their programmes with subtotals.
 export default function Portfolio() {
-  const [rows, setRows] = useState([]);
+  const { projectId, inProgramme, programmes, programme } = useProject();
+  const [rows, setRows] = useState(null);
   useEffect(() => {
     (async () => {
       const [p, i, v, t, e, a] = await Promise.all([
@@ -35,23 +45,51 @@ export default function Portfolio() {
     })();
   }, []);
 
-  if (rows.length === 0) return <p className="empty">No projects yet.</p>;
-  const total = (k) => rows.reduce((s, p) => s + p[k], 0);
+  const shown = useMemo(() => (rows || []).filter((p) => (projectId ? p.id === projectId : inProgramme(p))), [rows, projectId, inProgramme]);
+  // One group per programme in the board's order, then projects that have none. Without programmes set up, one plain list.
+  const groups = useMemo(() => {
+    if (programmes.length === 0) return [{ id: "all", name: "", list: shown }];
+    const g = programmes.map((x) => ({ id: x.id, name: x.name, list: shown.filter((p) => p.programme_id === x.id) }));
+    g.push({ id: "none", name: "No programme", list: shown.filter((p) => !p.programme_id || !programmes.some((x) => x.id === p.programme_id)) });
+    return g.filter((x) => x.list.length > 0);
+  }, [shown, programmes]);
+
+  if (rows === null) return <p className="loading">Loading portfolio…</p>;
+  if (shown.length === 0) return <p className="empty">{rows.length === 0 ? "No projects yet." : "No projects in this selection."}</p>;
+  const total = (list, k) => list.reduce((s, p) => s + p[k], 0);
+  const totals = (list, label) => (
+    <tr className="subtotal">
+      <td><strong>{label}</strong></td><td></td>
+      <td><strong>{total(list, "hours").toFixed(1)}</strong></td>
+      <td><strong>{money(total(list, "travel"))}</strong></td>
+      <td><strong>{money(total(list, "expenses"))}</strong></td>
+      <td><strong>{budgetText(list)}</strong></td>
+    </tr>
+  );
   return (
-    <table>
-      <thead><tr><th>Project</th><th>Indicator achievement</th><th>Staff hours</th><th>Travel (approved)</th><th>Expenses (approved)</th></tr></thead>
-      <tbody>
-        {rows.map((p) => (
-          <tr key={p.id}>
-            <td>{p.code}: {p.name}</td>
-            <td>{p.achievement == null ? "No data" : p.achievement + "%"}</td>
-            <td>{p.hours.toFixed(1)}</td>
-            <td>{money(p.travel)}</td>
-            <td>{money(p.expenses)}</td>
-          </tr>
+    <>
+      {programme && !projectId && <p><small>Showing {programme.name}.</small></p>}
+      <table>
+        <thead><tr><th>Project</th><th>Indicator achievement</th><th>Staff hours</th><th>Travel (approved)</th><th>Expenses (approved)</th><th>Budget</th></tr></thead>
+        {groups.map((g) => (
+          <tbody key={g.id}>
+            {g.name && <tr><th colSpan={6} style={{ textAlign: "left" }}>{g.name} <small>({g.list.length} project{g.list.length === 1 ? "" : "s"})</small></th></tr>}
+            {g.list.map((p) => (
+              <tr key={p.id}>
+                <td>{p.code}: {p.name}</td>
+                <td>{p.achievement == null ? "No data" : p.achievement + "%"}</td>
+                <td>{p.hours.toFixed(1)}</td>
+                <td>{money(p.travel)}</td>
+                <td>{money(p.expenses)}</td>
+                <td>{p.budget != null ? `${p.currency || ""} ${money(p.budget)}`.trim() : ""}</td>
+              </tr>
+            ))}
+            {g.name && groups.length > 1 && totals(g.list, `${g.name} subtotal`)}
+          </tbody>
         ))}
-        <tr><td><strong>Total</strong></td><td></td><td><strong>{total("hours").toFixed(1)}</strong></td><td><strong>{money(total("travel"))}</strong></td><td><strong>{money(total("expenses"))}</strong></td></tr>
-      </tbody>
-    </table>
+        <tbody>{totals(shown, "Total")}</tbody>
+      </table>
+      <p><small>Budget is in each project's donor currency and is not converted. Subtotals show one amount per currency. Achievement is per project and is not averaged across a programme. Programme indicators, which add up matching project indicators, are on the programme's Frameworks page and the Dashboard.</small></p>
+    </>
   );
 }

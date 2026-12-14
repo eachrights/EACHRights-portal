@@ -1,5 +1,7 @@
 // Word (.docx) version of the narrative report: logo, title, every section with its tables, an optional sign-off block
 // and page numbers. Built in the browser with the "docx" package, loaded only when someone clicks Download.
+import { imageBytes, signerTitle } from "./signatures.js";
+
 const show = (v, kind) => {
   if (v === "" || v == null) return "";
   if (kind === "pct") return `${v}%`;
@@ -15,10 +17,11 @@ async function loadPng(src) {
   } catch { return null; }
 }
 
-export async function downloadWord(report, sections, { who, sign, orgName, logoSrc }) {
+// signoffs: { prepared, reviewed, approved } rows from sign_offs; a box with no row keeps the blank lines for a hand signature.
+export async function downloadWord(report, sections, { who, sign, orgName, logoSrc, signoffs }) {
   const d = await import("docx");
   const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, ImageRun, AlignmentType, Footer, PageNumber, ShadingType } = d;
-  const GREEN = "053F22", MUTED = "65758A";
+  const GREEN = "1F4E2A", MUTED = "65758A";
 
   const paragraphs = (text) => String(text).trim().split(/\n{2,}/).map((para) => new Paragraph({
     spacing: { after: 140, line: 276 },
@@ -28,9 +31,9 @@ export async function downloadWord(report, sections, { who, sign, orgName, logoS
 
   const makeTable = (cols, rows) => {
     const cell = (text, head, right) => new TableCell({
-      shading: head ? { type: ShadingType.CLEAR, fill: "E6EFE9", color: "auto" } : undefined,
+      shading: head ? { type: ShadingType.CLEAR, fill: "2A7D3F", color: "auto" } : undefined,
       margins: { top: 40, bottom: 40, left: 80, right: 80 },
-      children: [new Paragraph({ alignment: right ? AlignmentType.RIGHT : AlignmentType.LEFT, children: [new TextRun({ text: String(text ?? ""), bold: head, size: 17 })] })],
+      children: [new Paragraph({ alignment: right ? AlignmentType.RIGHT : AlignmentType.LEFT, children: [new TextRun({ text: String(text ?? ""), bold: head, color: head ? "FFFFFF" : undefined, size: 17 })] })],
     });
     const isNum = (c) => c.kind === "num" || c.kind === "money" || c.kind === "pct";
     return new Table({
@@ -54,9 +57,20 @@ export async function downloadWord(report, sections, { who, sign, orgName, logoS
     const tables = s.tables.filter((t) => t.rows.length);
     if (!blocks.length && !tables.length) continue;
     body.push(heading(s.title, HeadingLevel.HEADING_1));
+    const cards = new Map();
     for (const b of blocks) {
+      if (b.card) { const k = b.id.replace(/-[a-z]+$/, ""); cards.set(k, [...(cards.get(k) || []), b]); continue; }
       if (b.heading) body.push(heading(b.heading, HeadingLevel.HEADING_2));
       body.push(...paragraphs(b.text));
+    }
+    for (const rows of cards.values()) {
+      const cell = (children, span, fill) => new TableCell({ columnSpan: span, shading: fill ? { type: ShadingType.CLEAR, fill, color: "auto" } : undefined, margins: { top: 60, bottom: 60, left: 100, right: 100 }, children });
+      const text = (t, color) => [new Paragraph({ children: [new TextRun({ text: t, bold: true, size: 19, color })] })];
+      body.push(new Table({ columnWidths: [2200, 7500], width: { size: 100, type: WidthType.PERCENTAGE }, rows: [
+        new TableRow({ tableHeader: true, children: [cell(text(rows[0].card, "FFFFFF"), 2, "2A7D3F")] }),
+        ...rows.map((b) => new TableRow({ children: [cell(text(b.heading), 1, "EDF5EE"), cell(paragraphs(b.text))] })),
+      ] }));
+      body.push(new Paragraph({ children: [] }));
     }
     for (const t of tables) {
       body.push(new Paragraph({ spacing: { before: 160, after: 80 }, children: [new TextRun({ text: t.name, bold: true })] }));
@@ -67,23 +81,53 @@ export async function downloadWord(report, sections, { who, sign, orgName, logoS
 
   if (sign) {
     body.push(heading("Sign-off", HeadingLevel.HEADING_1));
-    const box = (role, name) => new TableCell({
-      margins: { top: 80, bottom: 80, left: 120, right: 120 },
-      children: [
-        new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: role, bold: true })] }),
-        new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: `Name: ${name || "______________________"}` })] }),
-        new Paragraph({ spacing: { after: 200 }, children: [new TextRun({ text: "Title: ______________________" })] }),
-        new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: "Signature: ____________________" })] }),
-        new Paragraph({ children: [new TextRun({ text: "Date: ______________________" })] }),
-      ],
-    });
-    body.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [new TableRow({ cantSplit: true, children: [box("Prepared by", who), box("Reviewed by"), box("Approved by")] })] }));
+    const fit = (img, maxW, maxH) => {
+      let h = maxH, w = h * img.ratio;
+      if (w > maxW) { w = maxW; h = w / img.ratio; }
+      return { width: Math.round(w), height: Math.round(h) };
+    };
+    const pic = (img, maxW, maxH, name) => new ImageRun({ type: img.type, data: img.buf, transformation: fit(img, maxW, maxH), altText: { title: name, description: name, name } });
+    const margins = { top: 80, bottom: 80, left: 120, right: 120 };
+    const line = (text, after = 200) => new Paragraph({ spacing: { after }, children: [new TextRun({ text })] });
+    const head = (role) => new Paragraph({ spacing: { after: 160 }, children: [new TextRun({ text: role, bold: true })] });
+
+    const box = async (role, row, name) => {
+      if (!row) {   // not signed on screen: blank lines to sign by hand
+        return new TableCell({ margins, children: [
+          head(role),
+          line(`Name: ${name || "______________________"}`),
+          line("Title: ______________________"),
+          line("Signature: ____________________", 360),
+          new Paragraph({ children: [new TextRun({ text: "Date: ______________________" })] }),
+        ] });
+      }
+      const sig = await imageBytes(row.signature_path);
+      const stamp = row.stamp_path ? await imageBytes(row.stamp_path) : null;
+      const art = [];
+      if (sig) art.push(pic(sig, 120, 44, `Signature of ${row.signer_name}`));
+      if (sig && stamp) art.push(new TextRun({ text: "   " }));
+      if (stamp) art.push(pic(stamp, 64, 64, row.stamp_name || "Stamp"));
+      if (!art.length) art.push(new TextRun({ text: "(signed on the portal)", italics: true, color: MUTED }));
+      return new TableCell({ margins, children: [
+        head(role),
+        line(`Name: ${row.signer_name}`),
+        line(`Title: ${signerTitle(row) || ""}`),
+        new Paragraph({ spacing: { after: 160 }, children: art }),
+        new Paragraph({ children: [new TextRun({ text: `Date: ${new Date(row.signed_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}` })] }),
+      ] });
+    };
+    const cells = await Promise.all([
+      box("Prepared by", signoffs?.prepared, who),
+      box("Reviewed by", signoffs?.reviewed),
+      box("Approved by", signoffs?.approved),
+    ]);
+    body.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: [new TableRow({ cantSplit: true, children: cells })] }));
   }
 
   const doc = new Document({
     creator: who, title: report.title,
     styles: {
-      default: { document: { run: { font: "Calibri", size: 22 } } },
+      default: { document: { run: { font: "Bookman Old Style", size: 22 } } },
       paragraphStyles: [
         { id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true, run: { size: 30, bold: true, color: GREEN }, paragraph: { spacing: { before: 320, after: 120 } } },
         { id: "Heading2", name: "Heading 2", basedOn: "Normal", next: "Normal", quickFormat: true, run: { size: 24, bold: true, color: "1F2D3D" }, paragraph: { spacing: { before: 200, after: 80 } } },

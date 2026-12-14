@@ -11,11 +11,14 @@ import IndicatorMatrixImport from "../components/IndicatorMatrixImport.jsx";
 import ResultsHierarchy from "../components/ResultsHierarchy.jsx";
 import MilestonesTab from "../components/MilestonesTab.jsx";
 import PeriodTargets from "../components/PeriodTargets.jsx";
+import ProgrammeResults from "../components/ProgrammeResults.jsx";
 
-import { useProject } from "../lib/projectContext.jsx";
+import { useProject, NO_PROGRAMME } from "../lib/projectContext.jsx";
 export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId }) {
   const [projects, setProjects] = useState([]);
-  const { projectId } = useProject();
+  const { projectId, project: ctxProject, programme, programmes, isLeadOf } = useProject();
+  const [pIndicators, setPIndicators] = useState(null);   // programme indicators of this project's programme (schema_v49); null when there is none
+  const [pOutcomes, setPOutcomes] = useState(null);   // outcomes of this project's programme (schema_v48); null when there is none
   const [view, setView] = useState("framework");
   const [nodes, setNodes] = useState([]);
   const [error, setError] = useState("");
@@ -36,6 +39,24 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
     });
   }, []);
   const project = projects.find((p) => p.id === projectId);
+
+  useEffect(() => {
+    const pid = ctxProject?.programme_id;
+    if (!projectId || !pid) { setPOutcomes(null); return undefined; }
+    let live = true;
+    supabase.from("programme_outcomes").select("id, code, title").eq("programme_id", pid).order("sort_order").order("code")
+      .then(({ data, error }) => { if (live) setPOutcomes(error ? null : (data || [])); });
+    return () => { live = false; };
+  }, [projectId, ctxProject?.programme_id]);
+
+  useEffect(() => {
+    const pid = ctxProject?.programme_id;
+    if (!projectId || !pid) { setPIndicators(null); return undefined; }
+    let live = true;
+    supabase.from("programme_indicators").select("id, code, name, unit").eq("programme_id", pid).order("sort_order").order("code")
+      .then(({ data, error }) => { if (live) setPIndicators(error ? null : (data || [])); });
+    return () => { live = false; };
+  }, [projectId, ctxProject?.programme_id]);
 
   useEffect(() => {
     setPeriodMonths(6);
@@ -83,6 +104,8 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
   const approved = version?.find((v) => v.status === "approved");
 
   const unlinked = inds.filter((i) => !i.framework_node_id);
+  // A programme chosen with no project: show the programme's own results instead of asking for a project.
+  if (!projectId && programme && programme.id !== NO_PROGRAMME) return <section><h1>Frameworks</h1><ProgrammeResults canEdit={canEdit} /></section>;
   return (
     <section>
       <div className="fw-head">
@@ -146,6 +169,7 @@ export default function Frameworks({ canEdit, canSignoff, myId, initialProjectId
           {nodes.length > 0 || starting ? (
             <ResultsHierarchy project={project} periodMonths={periodMonths} projectId={projectId} nodes={nodes} inds={inds} milestones={milestones} cur={cur} canEdit={canEdit}
               onChanged={load} setError={setError}
+              programmeOutcomes={pOutcomes} programmeIndicators={pIndicators} canLinkProgramme={canEdit || isLeadOf(ctxProject?.programme_id)} programmeName={programmes.find((x) => x.id === ctxProject?.programme_id)?.name || ""}
               onAddIndicator={(n) => { setPicking({ node: n }); setSheetFor(null); }}
               onSheet={(ind) => { setSheetFor(ind); setPicking(null); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
           ) : (!canEdit && <p className="empty">No results have been set up for this project yet.</p>)}

@@ -177,7 +177,7 @@ export default function Indicators({ reviewer, profile, canManage, canDelete }) 
         </div>
       </div>
       {error && <p className="error">{error}</p>}
-      <table>
+      <table className="list-table">
         <thead><tr><th>Project</th><th>Indicator</th><th>Period</th><th>Value</th><th>Evidence</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {values.map((v) => {

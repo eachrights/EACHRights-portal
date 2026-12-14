@@ -3,6 +3,7 @@ import { supabase } from "../supabaseClient";
 import { percent } from "../lib/indicators";
 import { explain } from "../lib/crud";
 import IndicatorMilestones from "./IndicatorMilestones.jsx";
+import { sameUnit, linkIndicator } from "../lib/programmeRollup.js";
 
 // The results chain as a table: impact > outcome > output > activity > input.
 // Each row shows its indicator count; the arrow opens the indicators, means of verification and assumptions.
@@ -11,7 +12,7 @@ const LABEL = { impact: "Impact", outcome: "Outcome", output: "Output", activity
 const PARENT = { outcome: "impact", output: "outcome", activity: "output", input: "activity" };
 const CHILD = { impact: "outcome", outcome: "output", output: "activity", activity: "input" };
 const CODE = { impact: "IM", outcome: "OC", output: "OP", activity: "", input: "" };
-const BLANK = { level: "impact", parent_id: "", code: "", title: "", assumptions: "", means_of_verification: "" };
+const BLANK = { level: "impact", parent_id: "", code: "", title: "", assumptions: "", means_of_verification: "", programme_outcome_id: "" };
 const clean = (o) => ({ code: o.code, title: o.title, assumptions: (o.assumptions || "").trim() || null, means_of_verification: (o.means_of_verification || "").trim() || null });
 
 function Fields({ value, onChange, level }) {
@@ -27,7 +28,8 @@ function Fields({ value, onChange, level }) {
   );
 }
 
-export default function ResultsHierarchy({ project, periodMonths, projectId, nodes, inds, milestones = [], cur, canEdit, onChanged, onAddIndicator, onSheet, setError }) {
+// programmeOutcomes: the outcomes of this project's programme (schema_v48), or null when there is none to link to.
+export default function ResultsHierarchy({ project, periodMonths, projectId, nodes, inds, milestones = [], cur, canEdit, onChanged, onAddIndicator, onSheet, setError, programmeOutcomes = null, programmeIndicators = null, programmeName = "", canLinkProgramme = canEdit }) {
   const [open, setOpen] = useState(() => new Set());   // rows whose details are showing
   const [form, setForm] = useState(null);              // add form: { level, parent_id, ... }
   const [formAt, setFormAt] = useState(null);          // node id the form sits under, or "top"
@@ -49,6 +51,40 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
     return m;
   }, [milestones]);
   const count = (lvl) => nodes.filter((n) => n.level === lvl).length;
+  const poOf = (n) => (programmeOutcomes || []).find((x) => x.id === n.programme_outcome_id);
+  const canLink = !!programmeOutcomes && programmeOutcomes.length > 0;
+  const linkedOutcomes = nodes.filter((n) => n.level === "outcome" && poOf(n)).length;
+  // Which programme indicator a project indicator feeds (schema_v49). Only programme indicators in the same unit are offered.
+  async function linkProgrammeIndicator(ind, id) {
+    setError("");
+    const { error } = await linkIndicator(ind.id, id);
+    if (error) return setError(explain(error));
+    onChanged();
+  }
+  const piLink = (ind) => {
+    if (!programmeIndicators || programmeIndicators.length === 0) return null;
+    const cur = programmeIndicators.find((x) => x.id === ind.programme_indicator_id);
+    if (!canLinkProgramme) return cur ? <span className="tag" title={`Feeds ${programmeName}: ${cur.name}`}>→ {cur.code}</span> : null;
+    const options = programmeIndicators.filter((x) => x.id === ind.programme_indicator_id || sameUnit(x.unit, ind.unit));
+    if (options.length === 0) return <small className="muted no-print" title="Programme indicators must use the same unit as this indicator">No programme indicator in {ind.unit || "this unit"}</small>;
+    return (
+      <label className="no-print" style={{ display: "inline-flex", gap: ".35rem", alignItems: "center", margin: 0 }}>
+        <small>Feeds</small>
+        <select value={ind.programme_indicator_id || ""} onChange={(e) => linkProgrammeIndicator(ind, e.target.value)} aria-label={`Programme indicator that ${ind.code || ind.name} feeds`}>
+          <option value="">No programme indicator</option>
+          {options.map((x) => <option key={x.id} value={x.id}>{x.code} {x.name.length > 50 ? x.name.slice(0, 50) + "…" : x.name}</option>)}
+        </select>
+      </label>
+    );
+  };
+  const linkSelect = (value, onChange) => !canLink ? null : (
+    <label>Contributes to ({programmeName} outcome)
+      <select value={value.programme_outcome_id || ""} onChange={(e) => onChange({ ...value, programme_outcome_id: e.target.value })}>
+        <option value="">Not linked</option>
+        {programmeOutcomes.map((x) => <option key={x.id} value={x.id}>{x.code} {x.title.length > 70 ? x.title.slice(0, 70) + "…" : x.title}</option>)}
+      </select>
+    </label>
+  );
   const linked = inds.filter((i) => i.framework_node_id).length;
   const hasImpact = count("impact") > 0;
 
@@ -83,13 +119,14 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
     if (form.level !== "impact" && !form.parent_id) return setError(`Choose which ${LABEL[PARENT[form.level]].toLowerCase()} this ${LABEL[form.level].toLowerCase()} belongs to.`);
     const { error } = await supabase.from("framework_nodes").insert({
       project_id: projectId, parent_id: form.level === "impact" ? null : form.parent_id, level: form.level, ...clean(form),
+      ...(form.level === "outcome" && canLink ? { programme_outcome_id: form.programme_outcome_id || null } : {}),
     });
     if (error) return setError(explain(error));
     setForm(null); setFormAt(null); onChanged();
   }
   async function saveEdit() {
     setError("");
-    const { error } = await supabase.from("framework_nodes").update(clean(editing)).eq("id", editing.id);
+    const { error } = await supabase.from("framework_nodes").update({ ...clean(editing), ...(editing.level === "outcome" && canLink ? { programme_outcome_id: editing.programme_outcome_id || null } : {}) }).eq("id", editing.id);
     if (error) return setError(explain(error));
     setEditing(null); onChanged();
   }
@@ -121,6 +158,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
           </label>
         )}
         <label>Code<input className="code" value={form?.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></label>
+        {form?.level === "outcome" && linkSelect(form, setForm)}
       </div>
       <label>{LABEL[form?.level]} statement
         <textarea rows={2} value={form?.title} onChange={(e) => setForm({ ...form, title: e.target.value })} autoFocus />
@@ -143,6 +181,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
         <td style={{ paddingLeft: 10 + depth * 26 }}>
           <button className="ghost rh-arrow" aria-expanded={isOpen} aria-label={isOpen ? "Hide details" : "Show details"} onClick={() => toggle(n.id)}>{isOpen ? "▾" : "▸"}</button>
           <strong>{n.code}</strong> {n.title}
+          {n.level === "outcome" && poOf(n) && <> <span className="tag" title={`Contributes to ${programmeName}: ${poOf(n).title}`}>→ {poOf(n).code}</span></>}
         </td>
         <td><span className={"lvl " + n.level}>{LABEL[n.level]}</span></td>
         <td className="num">{mine.length}</td>
@@ -150,7 +189,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
           {canEdit && (
             <span className="actions">
               {CHILD[n.level] && <button className="ghost" onClick={() => startRowAdd(n)}>+ {LABEL[CHILD[n.level]]}</button>}
-              <button className="ghost" onClick={() => { setEditing({ id: n.id, level: n.level, code: n.code || "", title: n.title, assumptions: n.assumptions || "", means_of_verification: n.means_of_verification || "" }); setForm(null); setFormAt(null); setOpen((s) => new Set(s).add(n.id)); }}>Edit</button>
+              <button className="ghost" onClick={() => { setEditing({ id: n.id, level: n.level, code: n.code || "", title: n.title, assumptions: n.assumptions || "", means_of_verification: n.means_of_verification || "", programme_outcome_id: n.programme_outcome_id || "" }); setForm(null); setFormAt(null); setOpen((s) => new Set(s).add(n.id)); }}>Edit</button>
               <button className="ghost" onClick={() => remove(n)}>Delete</button>
             </span>
           )}
@@ -164,6 +203,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
             <>
               <div className="row">
                 <label>Code<input className="code" value={editing.code} onChange={(e) => setEditing({ ...editing, code: e.target.value })} /></label>
+                {n.level === "outcome" && linkSelect(editing, setEditing)}
               </div>
               <label>{LABEL[n.level]} statement
                 <textarea rows={2} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
@@ -177,6 +217,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
           ) : (
             <>
               <p className="rh-count"><strong>{LABEL[n.level]}</strong> | {mine.length} {mine.length === 1 ? "indicator" : "indicators"} linked</p>
+              {n.level === "outcome" && poOf(n) && <p className="meta"><span><b>Contributes to {programmeName}:</b> {poOf(n).code} {poOf(n).title}</span></p>}
               {(n.means_of_verification || n.assumptions) && (
                 <p className="meta">
                   {n.means_of_verification && <span><b>Means of verification:</b> {n.means_of_verification}</span>}
@@ -190,6 +231,7 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
                     <span className="lvl indicator">Indicator</span>
                     <span className="grow">{ind.code && <strong>{ind.code} </strong>}{ind.name} <small>{cur[ind.id] ?? "no data"} of {ind.target} {ind.unit} · {ind.frequency}</small></span>
                     <button className="ghost" onClick={() => onSheet(ind)}>Reference sheet</button>
+                    {piLink(ind)}
                     <div className="bar mini"><div style={{ width: percent(ind, cur[ind.id]) + "%" }} /></div>
                   </div>
                   <IndicatorMilestones indicator={ind} project={project} periodMonths={periodMonths} projectId={projectId} milestones={msByInd[ind.id] || []} canEdit={canEdit} onChanged={onChanged} />
@@ -216,6 +258,13 @@ export default function ResultsHierarchy({ project, periodMonths, projectId, nod
           <div key={l}><strong>{n}</strong><span>{l}</span></div>
         ))}
       </div>
+      {programmeOutcomes && (
+        <p><small>
+          {canLink
+            ? `${linkedOutcomes} of ${count("outcome")} outcomes contribute to a ${programmeName} outcome. Choose "Contributes to" when you add or edit an outcome.`
+            : `${programmeName} has no programme outcomes yet, so outcomes cannot be linked upward. Choose the programme in the bar and open Frameworks to add them.`}
+        </small></p>
+      )}
       <p><small>Build the chain from impact down: link each outcome to an impact, each output to an outcome, each activity to an output and each input to an activity. Indicators measure the result they are linked to. A result can only be deleted once nothing sits under it.</small></p>
       {canEdit && !form && <button onClick={startTopAdd} style={{ marginBottom: ".75rem" }}>Add result</button>}
       <h3>Results of {project?.name || "this project"}, from impact down to activities</h3>

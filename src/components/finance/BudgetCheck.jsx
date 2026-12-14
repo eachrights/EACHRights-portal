@@ -48,7 +48,18 @@ export default function BudgetCheck({ r, canChoose }) {
   const row = (label, v, strong) => <tr key={label}><td>{strong ? <strong>{label}</strong> : label}</td><td className="num">{strong ? <strong>{money(v)}</strong> : money(v)}</td></tr>;
   return (
     <div className="req-note" style={{ marginTop: ".8rem" }}>
-      <strong>Budget check · {d.project_code}</strong> <small>(amounts in {cur})</small>
+      {(() => {
+        const over = s.project.over || (s.line && s.line.over);
+        return (
+          <div className={"fin-verdict " + (over ? "bad" : "ok")}>
+            <b>{over ? "Over budget" : "Within budget"}</b>
+            <span>{over
+              ? `${s.project.over ? `Over the ${d.project_code} budget by ${money(s.project.overBy)} ${cur}. ` : ""}${s.line && s.line.over ? `Over the chosen budget line by ${money(s.line.overBy)} ${cur}.` : ""}`
+              : `${money(s.project.after)} ${cur} would be left in ${d.project_code} after this requisition.`}</span>
+          </div>
+        );
+      })()}
+      <small>Amounts in {cur}</small>
       {d.rate_missing && <p className="error" style={{ margin: ".4rem 0" }}>This requisition is in {d.original_currency} but has no exchange rate, so it is counted below as if it were {cur}. {canChoose ? "Enter the rate here before clearing it." : "Ask Finance to enter the rate."}</p>}
       {d.original_currency && d.original_currency.toUpperCase() !== String(cur).toUpperCase() && (
         <div style={{ margin: ".4rem 0" }}>
@@ -63,7 +74,6 @@ export default function BudgetCheck({ r, canChoose }) {
           )}
         </div>
       )}
-      {s.project.over && <p className="error" style={{ margin: ".4rem 0" }}>Clearing this would take {d.project_code} over its total budget by {money(s.project.overBy)} {cur}.</p>}
       <table className="req-lines" style={{ marginTop: ".4rem" }}>
         <tbody>
           {row("Project budget (all periods)", s.project.budget)}
@@ -84,7 +94,6 @@ export default function BudgetCheck({ r, canChoose }) {
         ) : <span>{s.line ? lineName(s.line) : "Not chosen"}</span>}
       </label>
       {s.line && (<>
-        {s.line.over && <p className="error" style={{ margin: ".4rem 0" }}>This would take the budget line over by {money(s.line.overBy)} {cur}.</p>}
         <table className="req-lines" style={{ marginTop: ".4rem" }}>
           <tbody>
             {row("Budget line (all periods)", s.line.budget)}
@@ -96,7 +105,10 @@ export default function BudgetCheck({ r, canChoose }) {
         </table>
       </>)}
       {!s.line && canChoose && <small style={{ display: "block", marginTop: ".3rem" }}>Choose a budget line to see how much is left on it. Nothing stops you clearing without one.</small>}
-      <small style={{ display: "block", marginTop: ".5rem" }}>Every requisition is counted in {cur}, the project's currency, using the exchange rate on it; requisitions made before currencies were added have none and are counted as {cur}. The line figures count only approved requisitions that were charged to the line, so earlier spending that was never tied to a line shows in the project figures only.</small>
+      <details style={{ marginTop: ".5rem" }}>
+        <summary><small>How this is counted</small></summary>
+        <small style={{ display: "block" }}>Every requisition is counted in {cur}, the project's currency, using the exchange rate on it; requisitions made before currencies were added have none and are counted as {cur}. The line figures count only approved requisitions that were charged to the line, so earlier spending that was never tied to a line shows in the project figures only.</small>
+      </details>
     </div>
   );
 }
